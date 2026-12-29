@@ -1,0 +1,200 @@
+extends SceneTree
+
+const WorldGridScript = preload("res://src/world/world_grid.gd")
+const FixedStepClockScript = preload("res://src/core/fixed_step_clock.gd")
+const CreatureSystemScript = preload("res://src/creatures/creature_system.gd")
+const CreatureStateScript = preload("res://src/creatures/creature_state.gd")
+const GenomeScript = preload("res://src/evolution/genome.gd")
+const SimulationCoreScript = preload("res://src/core/simulation_core.gd")
+const SensorSystemScript = preload("res://src/evolution/sensor_system.gd")
+const NeuralControllerScript = preload("res://src/evolution/neural_controller.gd")
+const DayCycleScript = preload("res://src/environment/day_cycle.gd")
+
+var _failures: int = 0
+
+func _init() -> void:
+	call_deferred("_run")
+
+func _run() -> void:
+	print("EvoWorld test runner")
+	_check(FileAccess.file_exists("res://project.godot"), "project.godot exists")
+	_check(load("res://main.tscn") != null, "main scene loads")
+	_test_world_grid()
+	_test_fixed_step_clock()
+	_test_creatures()
+	_test_genome()
+	_test_reproduction()
+	_test_simulation_core()
+	_test_neural_evolution()
+	_test_environment()
+	print("Tests: %d failures" % _failures)
+	quit(_failures)
+
+func _check(condition: bool, name: String) -> void:
+	if condition:
+		print("PASS: " + name)
+	else:
+		push_error("FAIL: " + name)
+		_failures += 1
+
+func _test_world_grid() -> void:
+	var world: WorldGridScript = WorldGridScript.new(16, 12, 123)
+	_check(world.width == 16 and world.height == 12, "world grid dimensions")
+	_check(world.in_bounds(15, 11), "world top-right is in bounds")
+	_check(not world.in_bounds(16, 11), "world right edge is out of bounds")
+
+	world.set_water_at(4, 4, 100.0)
+	_check(world.is_water_at_position(Vector2(4.2, 4.2)), "water changes terrain")
+	world.remove_water_at(4, 4)
+	_check(not world.is_water_at_position(Vector2(4.2, 4.2)), "removing water restores grass")
+
+	world.remove_water_at(5, 5)
+	world.add_food_at(5, 5, 3.0)
+	var consumed: float = world.consume_food_at_position(Vector2(5.2, 5.2), 1.0)
+	_check(absf(consumed - 1.0) < 0.001, "food is consumed by amount")
+
+func _test_fixed_step_clock() -> void:
+	var clock: FixedStepClockScript = FixedStepClockScript.new()
+	clock.set_time_scale(1.0)
+	var steps: int = clock.advance(1.0)
+	_check(steps == 10, "fixed clock produces 10 steps per second")
+
+	clock.set_time_scale(4.0)
+	steps = clock.advance(0.25)
+	_check(steps == 10, "4x clock advances four times faster")
+
+	clock.set_running(false)
+	_check(clock.advance(1.0) == 0, "paused clock produces no steps")
+
+func _test_creatures() -> void:
+	var world: WorldGridScript = WorldGridScript.new(16, 12, 456)
+	var creatures: CreatureSystemScript = CreatureSystemScript.new(456, 20, 25)
+	creatures.spawn_initial_population(world, 20)
+	_check(creatures.get_population() == 20, "initial population is created")
+
+	for i in range(10):
+		creatures.step(world, 0.1)
+	_check(creatures.get_population() <= 25, "population stays below its cap")
+
+	for creature in creatures.creatures:
+		_check(world.in_bounds(floori(creature.position.x), floori(creature.position.y)), "creatures stay in map bounds")
+
+	world.set_water_at(2, 2, 100.0)
+	var hydration_creature: CreatureStateScript = creatures.spawn_creature(Vector2(2.5, 2.5), 1, null)
+	hydration_creature.thirst = 50.0
+	creatures.step(world, 1.0)
+	_check(hydration_creature.thirst < 50.0, "water reduces creature thirst")
+
+	var low_energy: CreatureStateScript = creatures.spawn_creature(Vector2(8.0, 8.0), 1, null)
+	low_energy.energy = 0.001
+	world.food[world.index_at(8, 8)] = 0.0
+	creatures.step(world, 0.1)
+	_check(not low_energy.alive, "zero energy causes death")
+
+	var edge_world: WorldGridScript = WorldGridScript.new(16, 12, 741)
+	var edge_creatures: CreatureSystemScript = CreatureSystemScript.new(741, 1, 25)
+	edge_creatures.spawn_initial_population(edge_world, 1)
+	var edge_creature: CreatureStateScript = edge_creatures.creatures[0]
+	edge_creature.position = Vector2(2.5, 6.0)
+	edge_creature.last_movement = Vector2(-1.0, 0.0)
+	edge_creatures.step(edge_world, 0.1)
+	_check(not edge_world.is_ocean_at_position(edge_creature.position), "coastal creature moves away from the ocean")
+
+func _test_genome() -> void:
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 789
+	var genome: GenomeScript = GenomeScript.new(rng, true)
+	var copy: GenomeScript = genome.clone()
+	copy.speed = 1.2
+	_check(copy.speed != genome.speed or genome.speed != 1.2, "genome clone is independent")
+
+	var weight_count: int = genome.input_weights.size()
+	genome.mutate(rng, 1.0, 0.5)
+	_check(genome.input_weights.size() == weight_count, "mutation preserves genome shape")
+
+func _test_reproduction() -> void:
+	var world: WorldGridScript = WorldGridScript.new(16, 12, 987)
+	world.remove_water_at(8, 8)
+	var creatures: CreatureSystemScript = CreatureSystemScript.new(987, 1, 25)
+	creatures.spawn_initial_population(world, 1)
+	var parent: CreatureStateScript = creatures.creatures[0]
+	parent.position = Vector2(8.0, 8.0)
+	parent.age = 20.0
+	parent.energy = 100.0
+	parent.thirst = 10.0
+
+	var child: CreatureStateScript = creatures.try_reproduce(parent, world, 1.0, true)
+	_check(child != null, "eligible creature produces an offspring")
+	if child != null:
+		_check(child.generation == 1, "offspring advances generation")
+		_check(child.energy == 48.0, "offspring starts with reproduction energy")
+	_check(parent.energy < 100.0, "reproduction spends parent energy")
+	_check(creatures.get_population() <= 25, "reproduction respects population cap")
+
+func _test_simulation_core() -> void:
+	var core: SimulationCoreScript = SimulationCoreScript.new(2026, 16, 12, 8, 25)
+	var initial_population: int = core.creatures.get_population()
+	core.advance(0.5)
+	_check(initial_population == 8, "simulation core creates initial population")
+	_check(core.step_count >= 5, "simulation core advances fixed steps")
+	_check(core.world.in_bounds(15, 11), "simulation core exposes the world")
+
+func _test_neural_evolution() -> void:
+	var world: WorldGridScript = WorldGridScript.new(16, 12, 321)
+	world.remove_water_at(8, 8)
+	world.remove_water_at(5, 5)
+	world.add_food_at(5, 5, 4.0)
+
+	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	rng.seed = 321
+	var genome: GenomeScript = GenomeScript.new(rng, false)
+	var creature: CreatureStateScript = CreatureStateScript.new(1, Vector2(8.0, 8.0), genome, 0)
+	var sensors: SensorSystemScript = SensorSystemScript.new()
+	var observations: PackedFloat32Array = sensors.build_observations(creature, world)
+
+	_check(observations.size() == genome.INPUT_COUNT, "sensor vector matches neural input count")
+	var observations_are_bounded: bool = true
+	for value in observations:
+		if value < -1.0 or value > 1.0:
+			observations_are_bounded = false
+	_check(observations_are_bounded, "sensor observations stay normalized")
+
+	var controller: NeuralControllerScript = NeuralControllerScript.new()
+	var output_one: Vector2 = controller.evaluate(genome, observations)
+	var output_two: Vector2 = controller.evaluate(genome, observations)
+	_check(output_one == output_two, "neural inference is deterministic")
+	_check(output_one.length() <= 1.001, "neural output is bounded")
+
+func _test_environment() -> void:
+	var world_one: WorldGridScript = WorldGridScript.new(48, 48, 4242, "temperate")
+	var world_two: WorldGridScript = WorldGridScript.new(48, 48, 4242, "temperate")
+
+	_check(world_one.get_terrain_at(0, 0) == WorldGridScript.TerrainType.OCEAN, "map border starts as ocean")
+	_check(world_one.is_ocean_at_position(Vector2(0.5, 24.0)), "left border is blocked by ocean")
+	_check(world_one.get_terrain_at(world_one.ocean_margin, 24) == WorldGridScript.TerrainType.BEACH, "coast contains a beach")
+
+	var same_seed: bool = true
+	for i in range(world_one.terrain.size()):
+		if world_one.terrain[i] != world_two.terrain[i]:
+			same_seed = false
+			break
+	_check(same_seed, "same preset and seed generate the same terrain")
+
+	var freshwater_found: bool = false
+	for i in range(world_one.terrain.size()):
+		if world_one.terrain[i] == WorldGridScript.TerrainType.FRESH_WATER:
+			freshwater_found = true
+			break
+	_check(freshwater_found, "temperate preset creates freshwater regions")
+
+	var cycle: DayCycleScript = DayCycleScript.new(4242, 180.0)
+	cycle.elapsed_seconds = 179.9
+	cycle.step(0.2)
+	_check(cycle.phase >= 0.0 and cycle.phase < 1.0, "day cycle wraps within one phase")
+	_check(cycle.get_daylight() >= 0.12, "daylight stays above the night minimum")
+
+	var core: SimulationCoreScript = SimulationCoreScript.new(4242, 48, 48, 45, 180, "temperate", 180.0)
+	core.advance(0.5)
+	var snapshot: Dictionary = core.get_population_snapshot()
+	_check(snapshot.has("day_phase"), "simulation snapshot includes day cycle")
+	_check(snapshot.has("temperature"), "simulation snapshot includes temperature")

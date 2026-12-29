@@ -1,0 +1,164 @@
+# Arquitetura da Etapa 0
+
+## Objetivo
+
+Esta arquitetura visa um MVP de Godot 4.x com GDScript tipado em tres dias. O objetivo nao e construir um framework extensivel nem uma simulacao biologica realista; o objetivo e manter uma separacao clara entre dados da simulacao, regras evolutivas, experimentos e renderizacao.
+
+## Principio central
+
+Toda logica relevante deve depender de classes e dados simples do nucleo. Cenas, sprites, camera, TileMap e controles podem substituir a apresentacao visual sem alterar o resultado das regras.
+
+O modo headless precisa conseguir criar o nucleo, avancar passos deterministas e produzir metricas sem instanciar a interface.
+
+## Estrutura proposta
+
+```text
+project.godot
+main.tscn
+assets/
+  sprites/
+  terrain/
+src/
+  core/
+    fixed_step_clock.gd
+    simulation_core.gd
+  world/
+    world_grid.gd
+    world_edit_controller.gd
+  creatures/
+    creature_state.gd
+    creature_system.gd
+  evolution/
+    sensor_system.gd
+    neural_controller.gd
+    genetics_system.gd
+  metrics/
+    simulation_metrics.gd
+    experiment_runner.gd
+  rendering/
+    world_view.gd
+    camera_controller.gd
+  ui/
+    hud.gd
+    inspector.gd
+tests/
+  unit/
+  experiments/
+  run_tests.gd
+docs/
+  ARCHITECTURE.md
+  EVOLUTION.md
+  EXPERIMENTS.md
+  AGENT_STRATEGY.md
+  IMPLEMENTATION_PLAN.md
+```
+
+Esses nomes sao defaults ajustaveis mediante justificativa. No Dia 1 eles podem ser reduzidos quando uma classe nao tiver responsabilidade independente clara.
+
+## Modulos
+
+### SimulationCore
+
+Orquestra o loop de passos fixos. Recebe sistemas puros ou quase puros e avanca a simulacao em incrementos configuraveis. Nao consulta sprites nem Nodes visuais.
+
+Responsabilidades principais:
+
+- manter o passo fixo;
+- chamar sistemas na mesma ordem a cada tick;
+- oferecer pausa e limites de velocidade;
+- inicializar e avancar o estado reproduzivel.
+
+### WorldGrid
+
+Representa terreno, agua e alimento em uma grade simples. O jogador altera celulas por uma API dedicada, nao manipulando diretamente detalhes internos.
+
+Regras iniciais sugeridas:
+
+- agua no mapa hidrata criaturas e pode bloquear ou limitar movimento;
+- alimento renova em taxa configuravel;
+- limites do mapa sao aplicados por uma operacao central.
+
+### CreatureState e CreatureSystem
+
+`CreatureState` contem dados por individuo: ID, posicao, energia, sede, idade, geracao, genoma e memoria minima necessaria.
+
+`CreatureSystem` aplica idade, metabolismo, movimento, consumo de agua/alimento, morte e reproducao. Criaturas nao devem depender de Nodes para existir ou evoluir.
+
+Para nao criar um Node por criatura, a apresentacao pode ser feita por um unico renderer/renderer pool ou por instancias limitadas e justificadas. A decisao final de desempenho sera medida.
+
+### SensorSystem
+
+Constroi o vetor de observacoes normalizado em uma ordem fixa. No MVP, sensores devem cobrir energia, sede e direcao/distancia normalizadas de alimento e agua.
+
+Obstaculos podem entrar depois quando houver um custo implementavel e testavel.
+
+### NeuralController
+
+Implementa uma rede feedforward pequena e deterministica. Os pesos fazem parte do genoma.
+
+Contrato inicial:
+
+- entradas normalizadas;
+- uma camada oculta pequena configuravel;
+- duas saidas de movimento ou direcao/intensidade;
+- custo de inferencia conhecido por individuo;
+- sem mutacoes aleatorias fora do sistema genetico.
+
+### GeneticsSystem
+
+Responsavel por reproducao, custo, heranca, mutacao e diversidade basica. O gerador pseudoaleatorio deve ser controlado pelo seed da simulacao.
+
+Cada descendente combina ou herda parametros da rede e, opcionalmente, traços como velocidade, metabolismo e percepcao. Todas as taxas sao configuraveis.
+
+### SimulationMetrics e ExperimentRunner
+
+`SimulationMetrics` registra populacao, nascimentos, mortes, geracoes, energia media, sobrevivencia e eficiencia objetiva de recursos obtidos por tempo/energia.
+
+`ExperimentRunner` cria cenarios equivalentes, roda seeds multiplas e compara baseline sem mutacao ou com politica aleatoria somente se isso couber no prazo. O runner roda sem renderizacao.
+
+### WorldView e HUD
+
+`WorldView` traduz o estado em TileMap/sprites e nao decide regras biologicas.
+
+`HUD` implementa pausa, velocidades, ferramentas de agua/alimento, selecao e metricas. O controle temporal nao altera o tamanho ou a semantica dos passos da simulacao.
+
+## Determinismo
+
+- Cada execucao recebe um seed no ponto de entrada.
+- O mesmo seed, no mesmo conjunto de sistemas e no mesmo hardware, deve produzir o mesmo estado observavel.
+- Acoes de tempo e renderizacao nao alteram o resultado das regras.
+- No modo acelerado, multiplos passos fixos podem ser processados por frame sem chamar renderizacao a cada passo.
+
+## Estrategia de desempenho
+
+- Otimizacao de arranjo sera baseada em medicao, nao em previsoes.
+- O primeiro lote usa dados simples e iteracao direta.
+- TileMapLayer pode representar terreno.
+- Evitar Node por celula.
+- Evitar Node por criatura ate medir que o custo nao limita o MVP.
+- O limite de populacao sera configuravel e protegido por uma regra central.
+
+## Testabilidade
+
+Testes unitarios exercitam o nucleo sem cenas:
+
+- limites de mapa;
+- consumo de energia e sede;
+- reproducao e custo;
+- heranca e mutacao;
+- morte;
+- determinismo por seed;
+- consumo de recursos;
+- crescimento populacional.
+
+O Godot abre o projeto e o runner headless executa os testes sem window/renderer.
+
+## Decisoes registradas
+
+1. Renderer Compatibility sera usado no inicio.
+2. GDScript tipado sera usado sem C# ou extensoes nativas.
+3. Sem Python, FastAPI, PyTorch ou outras ferramentas externas no nucleo.
+4. O MVP tera uma especie herbivora.
+5. O primeiro modelo neural sera pequeno e feedforward.
+6. Nao haverah garantia ou afirmacao de comportamento emergente antes dos experimentos.
+7. O modo rapido sera limitado pelo desempenho medido, nao por uma promessa fixa como 100x.
