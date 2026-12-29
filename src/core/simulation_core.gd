@@ -37,6 +37,7 @@ func advance(real_delta: float) -> int:
 	for i in range(steps):
 		day_cycle.step(clock.step_size)
 		world.rainfall = day_cycle.get_rainfall()
+		world.ambient_temperature = day_cycle.get_temperature()
 		world.step(clock.step_size)
 		creatures.step(world, clock.step_size)
 		step_count += 1
@@ -61,6 +62,10 @@ func get_population_snapshot() -> Dictionary:
 		"population": creatures.get_population(),
 		"average_energy": creatures.get_average_energy(),
 		"average_thirst": creatures.get_average_thirst(),
+		"average_hunger": creatures.get_average_hunger(),
+		"average_tiredness": creatures.get_average_tiredness(),
+		"average_mood": creatures.get_average_mood(),
+		"average_anxiety": creatures.get_average_anxiety(),
 		"births": creatures.birth_count,
 		"deaths": creatures.death_count,
 		"food_obtained": creatures.food_obtained_total,

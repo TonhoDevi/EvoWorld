@@ -129,13 +129,25 @@ func _update_inspector() -> void:
 
 	if selected == null:
 		hud.update_inspector("No creature selected")
+		hud.update_brain(null)
 		return
 
 	hud.update_inspector(
 		"ID: " + str(selected.id)
 		+ " | Generation: " + str(selected.generation) + "\n"
+		+ "Life: " + core.creatures.get_life_stage(selected) + "\n"
 		+ "Age: " + str(snapped(selected.age, 0.1))
 		+ " | Energy: " + str(snapped(selected.energy, 0.1)) + "\n"
 		+ "Thirst: " + str(snapped(selected.thirst, 0.1))
+		+ " | Hunger: " + str(snapped(selected.hunger, 0.1)) + "\n"
+		+ "Tired: " + str(snapped(selected.tiredness, 0.1))
+		+ " | Mood: " + str(snapped(selected.mood, 0.01))
+		+ " | Anxiety: " + str(snapped(selected.anxiety, 0.01)) + "\n"
+		+ "Disease: " + str(snapped(selected.disease_remaining, 0.1))
+		+ " | Shelter: " + str(snapped(selected.shelter, 0.01))
+		+ "\nBrain: " + str(snapped(selected.brain_activity, 0.01))
+		+ " | Sex: " + ("F" if selected.genome.sex < 0.5 else "M")
+		+ " | Resistance: " + str(snapped(selected.genome.disease_resistance, 0.01))
 		+ " | Food: " + str(snapped(selected.food_obtained, 0.1))
 	)
+	hud.update_brain(selected)

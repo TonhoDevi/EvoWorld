@@ -16,11 +16,18 @@
 - Oceano, praia, lagos, floresta e zonas secas implementados.
 - Ciclo dia/noite, chuva e temperatura implementados no núcleo.
 - Desvio seguro de criaturas da fronteira oceânica implementado.
+- Fisiologia de necessidade, descanso, humor, ansiedade, doença e reprodução sexual implementada.
+- Rede recorrente 16→6→4 integrada ao estado da criatura.
+- Campo contínuo de alimento, capacidade por bioma e pulsos de recurso implementados.
+- Visual procedural por bioma e criatura aprimorado.
+- HUD com fontes licenciadas e painel cerebral da criatura implementado.
+- Atribuição MIT/OFL registrada em THIRD_PARTY_NOTICES.md.
+- Eigenwesen e PETRI usados como referências licenciadas, não como substituto integral.
 - Projeto abre no headless.
 - Cena principal executa no headless.
 - Testes principais passam com 0 falhas.
 - Runner de experimento evolved/baseline executa no headless.
-- Nenhum commit ou push foi criado nesta etapa.
+- O estado funcional inicial foi publicado no commit 82aa3c7.
 
 ## Marco 0 — Fundacao
 

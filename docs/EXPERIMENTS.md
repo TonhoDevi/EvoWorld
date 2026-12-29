@@ -14,6 +14,12 @@ comportamento emergente é considerado garantido.
 & "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/run_experiment.gd --quit
 ```
 
+Execute o ensaio evolutivo curto:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tools/run_evolution_assay.gd --quit
+```
+
 ## Executar os testes
 
 ```powershell
@@ -22,13 +28,13 @@ comportamento emergente é considerado garantido.
 
 ## Experimento curto registrado
 
-Uma execução isolada da seed `2026`, com 20 indivíduos iniciais e dez passos
-fixos, produziu os seguintes valores:
+Uma execução isolada da seed `2026`, com 20 indivíduos iniciais e um passo
+fixo, produziu os seguintes valores:
 
 | Configuração | População | Nascimentos | Mortes | Alimento | Passos | Geração máxima |
 |---|---:|---:|---:|---:|---:|---:|
-| Evoluída com mutação | 20 | 0 | 0 | 2,3346 | 10 | 0 |
-| Baseline sem mutação | 20 | 0 | 0 | 2,3346 | 10 | 0 |
+| Evoluída com mutação | 20 | 0 | 0 | 0,96 | 1 | 0 |
+| Baseline sem mutação | 20 | 0 | 0 | 0,96 | 1 | 0 |
 
 Observação: esta é uma verificação curta de execução, não uma demonstração de
 melhora evolutiva. A janela foi curta demais para selecionar descendentes ou

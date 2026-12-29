@@ -45,6 +45,14 @@ Execute o runner headless:
 & "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/run_tests.gd --quit
 ```
 
+Execute os suites focados:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/run_physiology_tests.gd --quit
+& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/run_environment_tests.gd --quit
+& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/run_neural_tests.gd --quit
+```
+
 Execute um experimento curto:
 
 ```powershell
@@ -85,7 +93,25 @@ Abra o projeto em modo headless:
 - Lagos interiores de água doce.
 - Biomas de gramado, floresta e área seca.
 - Alimento com renovação específica por bioma.
+- Campo contínuo de alimento com capacidade e difusão entre células.
+- Pulsos locais de alimento distribuídos pelo gerador reprodutível.
 - Ciclo dia/noite configurável e temperatura derivada do horário/clima.
+
+## Fisiologia atual
+
+- Fome, sede, cansaço, humor e ansiedade.
+- Descanso em abrigo florestal.
+- Temperatura regional e estresse térmico.
+- Resistência genética a doença e risco ambiental.
+- Reprodução sexual entre indivíduos compatíveis.
+- Rede recorrente de 16 entradas, 6 estados ocultos e 4 saídas.
+- Inspecção visual da atividade cerebral da criatura selecionada.
+
+## Reutilização MIT
+
+O projeto recebeu adaptações de conceitos e implementações dos projetos
+Eigenwesen e PETRI, ambos com licença MIT. Os arquivos de código, fontes e
+licenças utilizadas estão registrados em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Documentação
 
@@ -94,3 +120,4 @@ Abra o projeto em modo headless:
 - [Experimentos](docs/EXPERIMENTS.md)
 - [Estratégia de agentes](docs/AGENT_STRATEGY.md)
 - [Plano de implementação](docs/IMPLEMENTATION_PLAN.md)
+- [Créditos de terceiros](THIRD_PARTY_NOTICES.md)

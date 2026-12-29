@@ -31,6 +31,12 @@ O preset temperado cria:
 - Lagos interiores fornecem água doce.
 - Oceano não possui alimento ou água doce utilizável.
 
+## Campo contínuo de alimento
+
+Cada célula possui capacidade ecológica e nível atual de alimento. O alimento
+segue o nível de capacidade do bioma, espalha-se por difusão para vizinhos
+e recebe pulsos locais controlados pelo gerador da seed.
+
 ## Ciclo dia/noite
 
 O ciclo usa uma fase de 0 a 1. A duração padrão é 180 segundos de simulação
