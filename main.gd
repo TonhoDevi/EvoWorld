@@ -7,13 +7,30 @@ const WorldBoundariesScript = preload("res://src/core/world_boundaries.gd")
 const HUDScript = preload("res://src/ui/hud.gd")
 const CreatureStateScript = preload("res://src/creatures/creature_state.gd")
 const SaveSystemScript = preload("res://src/save/save_system.gd")
+const GodCommandExecutorScript = preload("res://src/godmode/god_command_executor.gd")
+const GodCommandScript = preload("res://src/godmode/god_command.gd")
+const GodCommandResultScript = preload("res://src/godmode/god_command_result.gd")
+const WaterCommandScript = preload("res://src/godmode/water_command.gd")
+const FoodCommandScript = preload("res://src/godmode/food_command.gd")
+const TerraformCommandScript = preload("res://src/godmode/terraform_command.gd")
+const BehaviorTypesScript = preload("res://src/creatures/behavior/behavior_types.gd")
 
 const DEFAULT_SAVE_SLOT: int = 1
 const SELECTION_RAY_RADIUS: float = 0.68
-const SUPPORTED_TOOLS: Array[String] = ["Select", "Water", "Food"]
+const SUPPORTED_TOOLS: Array[String] = [
+	"Select",
+	"Water",
+	"Food",
+	"Raise",
+	"Lower",
+	"Flatten",
+]
 const TOOL_CURSOR_Y_OFFSET: float = 0.06
-const CURSOR_HOVER_REFRESH_SECONDS: float = 0.05
+const CURSOR_HOVER_REFRESH_SECONDS: float = 0.25
+const HUD_UPDATE_INTERVAL_SECONDS: float = 0.50
 const ORBIT_CLICK_DRAG_THRESHOLD_SQUARED: float = 16.0
+const TERRAFORM_BRUSH_RADIUS: int = 1
+const TERRAFORM_BRUSH_INTENSITY: float = 0.12
 
 var core: SimulationCoreScript = null
 var world_3d: World3DScript = null
@@ -30,14 +47,22 @@ var _save_load_busy: bool = false
 var _tool_cursor: MeshInstance3D = null
 var _tool_cursor_material: StandardMaterial3D = null
 var _cursor_hover_timer: float = 0.0
+var _cursor_hover_position: Vector2 = Vector2(INF, INF)
+var _cursor_hover_dirty: bool = true
 var _last_cursor_shape: int = Input.CURSOR_ARROW
 var _right_button_pressed: bool = false
 var _right_dragged: bool = false
 var _right_press_position: Vector2 = Vector2.ZERO
+var _god_command_executor: GodCommandExecutorScript = null
+var _last_god_command_result: GodCommandResultScript = null
+var _next_god_command_id: int = 1
+var _neural_lab_open: bool = false
+var _running_before_neural_lab: bool = false
 
 
 func _ready() -> void:
 	save_system = SaveSystemScript.new()
+	_god_command_executor = GodCommandExecutorScript.new()
 	_create_world(4242, 45, 48, 48, "temperate")
 	_create_tool_cursor()
 
@@ -49,6 +74,9 @@ func _ready() -> void:
 	hud.setup_cancelled.connect(_on_setup_cancelled)
 	hud.world_setup_opened.connect(_on_world_setup_opened)
 	hud.world_setup_closed.connect(_on_world_setup_closed)
+	hud.neural_lab_requested.connect(_on_neural_lab_requested)
+	hud.neural_lab_opened.connect(_on_neural_lab_opened)
+	hud.neural_lab_closed.connect(_on_neural_lab_closed)
 	_connect_optional_save_signals()
 	add_child(hud)
 	_refresh_hud(true)
@@ -105,12 +133,17 @@ func _create_world(
 func _install_core(p_core: SimulationCoreScript) -> void:
 	if p_core == null:
 		return
+	if hud != null and hud.is_neural_lab_open():
+		hud.close_neural_lab()
 
 	if world_3d != null:
 		world_3d.dispose()
 		world_3d.queue_free()
 
 	core = p_core
+	_god_command_executor = GodCommandExecutorScript.new()
+	_last_god_command_result = null
+	_next_god_command_id = 1
 	clear_selection(false)
 
 	var world_width: float = float(core.world.width) * 2.0
@@ -128,10 +161,11 @@ func _install_core(p_core: SimulationCoreScript) -> void:
 	camera_rig.reset_camera()
 	world_3d.set_selected_id(-1)
 	_hud_update_timer = 0.0
+	_cursor_hover_dirty = true
 
 
 func _physics_process(delta: float) -> void:
-	if core != null and not _setup_open:
+	if core != null and not _setup_open and not _neural_lab_open:
 		core.advance(delta)
 
 func _process(delta: float) -> void:
@@ -139,19 +173,19 @@ func _process(delta: float) -> void:
 	_refresh_world_cursor(delta)
 	_hud_update_timer -= delta
 	if _hud_update_timer <= 0.0:
-		_hud_update_timer = 0.20
+		_hud_update_timer = HUD_UPDATE_INTERVAL_SECONDS
 		_refresh_hud(false)
 
 
 func _on_pause_requested() -> void:
-	if core == null or _setup_open:
+	if core == null or _setup_open or _neural_lab_open:
 		return
 	core.set_running(not core.is_running())
 	_refresh_hud(true)
 
 
 func _on_speed_changed(p_time_scale: float) -> void:
-	if core == null or _setup_open:
+	if core == null or _setup_open or _neural_lab_open:
 		return
 	core.set_time_scale(clampf(p_time_scale, 0.25, 4.0))
 	_refresh_hud(true)
@@ -193,9 +227,47 @@ func _on_world_setup_closed() -> void:
 		core.set_running(_running_before_setup)
 	_refresh_hud(true)
 
+func open_neural_lab_for_selected() -> bool:
+	var selected: CreatureStateScript = _get_selected_creature()
+	if (
+		selected == null
+		or core == null
+		or hud == null
+		or _setup_open
+		or _save_load_busy
+		or _neural_lab_open
+	):
+		return false
+	return hud.open_neural_lab(
+		selected,
+		core.creatures.build_decision_trace(selected)
+	)
+
+func close_neural_lab() -> void:
+	if hud != null:
+		hud.close_neural_lab()
+
+func _on_neural_lab_requested() -> void:
+	open_neural_lab_for_selected()
+
+func _on_neural_lab_opened() -> void:
+	if core == null:
+		return
+	_running_before_neural_lab = core.is_running()
+	_neural_lab_open = true
+	core.set_running(false)
+	_refresh_hud(true)
+
+func _on_neural_lab_closed() -> void:
+	_neural_lab_open = false
+	if core != null and not _setup_open:
+		core.set_running(_running_before_neural_lab)
+	_refresh_hud(true)
+
 func _refresh_hud(_p_force: bool) -> void:
 	if core == null or hud == null:
 		return
+	hud.set_compact_mode(core.creatures.get_population() >= 500)
 	hud.set_active_tool(selected_tool)
 	hud.update_status(core.get_population_snapshot(), core.is_running(), core.get_time_scale())
 	_update_inspector()
@@ -218,6 +290,12 @@ func _update_inspector() -> void:
 	hud.update_inspector(
 		"ID " + str(selected.id)
 		+ " | Gen " + str(selected.generation) + "\n"
+		+ "Goal " + String(
+			BehaviorTypesScript.goal_name(selected.current_goal)
+		)
+		+ " | Action " + String(
+			BehaviorTypesScript.action_name(selected.current_action)
+		) + "\n"
 		+ "Life " + core.creatures.get_life_stage(selected)
 		+ " | Age " + str(snapped(selected.age, 0.1)) + "\n"
 		+ "Energy " + str(snapped(selected.energy, 0.1))
@@ -243,7 +321,7 @@ func _get_selected_creature() -> CreatureStateScript:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _setup_open or _save_load_busy:
+	if _setup_open or _save_load_busy or _neural_lab_open:
 		return
 
 	if event is InputEventKey and event.pressed:
@@ -294,9 +372,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_:
 					handled = false
 		if handled:
+			_cursor_hover_dirty = true
 			get_viewport().set_input_as_handled()
 
 	if event is InputEventMouseMotion:
+		_cursor_hover_dirty = true
 		if camera_rig == null:
 			return
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
@@ -358,21 +438,113 @@ func _handle_left_click(p_screen_position: Vector2) -> void:
 		float(grid_position.y) + 0.5
 	)
 	if selected_tool == "Water":
-		if core.world.is_ocean_at_position(position):
+		var water_command: WaterCommandScript = (
+			WaterCommandScript.remove_at(grid_position, _next_god_command_id)
+			if core.world.is_fresh_water_at_position(position)
+			else WaterCommandScript.add_at(
+				grid_position,
+				WaterCommandScript.DEFAULT_AMOUNT,
+				_next_god_command_id
+			)
+		)
+		_next_god_command_id += 1
+		var result: GodCommandResultScript = _apply_god_command(water_command)
+		if result == null or not result.is_applied():
 			return
-		if core.world.is_fresh_water_at_position(position):
-			core.world.remove_water_at(grid_position.x, grid_position.y)
-		else:
-			core.world.set_water_at(grid_position.x, grid_position.y, 100.0)
-		core.creatures.invalidate_sensor_index()
+		core.creatures.invalidate_navigation_index()
 		world_3d.refresh_terrain()
 		world_3d.update_resources()
 		return
 
 	if selected_tool == "Food":
-		core.world.add_food_at(grid_position.x, grid_position.y, 4.0)
-		core.creatures.invalidate_sensor_index()
+		var food_command: FoodCommandScript = FoodCommandScript.add_at(
+			grid_position,
+			FoodCommandScript.DEFAULT_AMOUNT,
+			_next_god_command_id
+		)
+		_next_god_command_id += 1
+		var result: GodCommandResultScript = _apply_god_command(food_command)
+		if result == null or not result.is_applied():
+			return
+		core.creatures.invalidate_navigation_index()
 		world_3d.update_resources()
+		return
+
+	var brush_area: Rect2i = _terraform_brush_area(grid_position)
+	var terraform_command: TerraformCommandScript = null
+	match selected_tool:
+		"Raise":
+			terraform_command = TerraformCommandScript.raise_area(
+				brush_area,
+				TERRAFORM_BRUSH_INTENSITY,
+				_next_god_command_id
+			)
+		"Lower":
+			terraform_command = TerraformCommandScript.lower_area(
+				brush_area,
+				TERRAFORM_BRUSH_INTENSITY,
+				_next_god_command_id
+			)
+		"Flatten":
+			terraform_command = TerraformCommandScript.flatten_area(
+				brush_area,
+				null,
+				_next_god_command_id
+			)
+	if terraform_command == null:
+		return
+	_next_god_command_id += 1
+	var terraform_result: GodCommandResultScript = _apply_god_command(
+		terraform_command
+	)
+	if terraform_result == null or not terraform_result.is_applied():
+		return
+	core.creatures.invalidate_navigation_index()
+	world_3d.refresh_terrain()
+	world_3d.update_resources()
+
+func _terraform_brush_area(p_center: Vector2i) -> Rect2i:
+	if core == null or core.world == null:
+		return Rect2i()
+	var min_x: int = maxi(p_center.x - TERRAFORM_BRUSH_RADIUS, 0)
+	var min_y: int = maxi(p_center.y - TERRAFORM_BRUSH_RADIUS, 0)
+	var max_x: int = mini(
+		p_center.x + TERRAFORM_BRUSH_RADIUS,
+		core.world.width - 1
+	)
+	var max_y: int = mini(
+		p_center.y + TERRAFORM_BRUSH_RADIUS,
+		core.world.height - 1
+	)
+	return Rect2i(
+		min_x,
+		min_y,
+		max_x - min_x + 1,
+		max_y - min_y + 1
+	)
+
+
+func _apply_god_command(p_command: GodCommandScript) -> GodCommandResultScript:
+	if core == null or _god_command_executor == null:
+		return null
+	_last_god_command_result = _god_command_executor.apply(
+		p_command,
+		{
+			"world": core.world,
+			"creatures": core.creatures,
+		}
+	)
+	return _last_god_command_result
+
+
+func get_god_mode_audit_payload() -> Dictionary:
+	if _god_command_executor == null:
+		return {}
+	return _god_command_executor.get_audit_payload()
+
+
+func get_last_god_command_result() -> GodCommandResultScript:
+	return _last_god_command_result
 
 
 func select_creature_at_screen_position(p_screen_position: Vector2) -> int:
@@ -381,7 +553,9 @@ func select_creature_at_screen_position(p_screen_position: Vector2) -> int:
 	if selected_creature_id >= 0 and world_3d != null and camera_rig != null:
 		var selected: CreatureStateScript = _get_selected_creature()
 		if selected != null:
-			camera_rig.start_following(world_3d.world_to_3d(selected.position))
+			camera_rig.start_following(
+				_creature_visual_world_position(selected)
+			)
 
 	if world_3d != null:
 		world_3d.set_selected_id(selected_creature_id)
@@ -404,7 +578,9 @@ func get_creature_id_at_screen_position(p_screen_position: Vector2) -> int:
 		if not creature.alive:
 			continue
 
-		var world_position: Vector3 = world_3d.world_to_3d(creature.position)
+		var world_position: Vector3 = _creature_visual_world_position(
+			creature
+		)
 		var to_creature: Vector3 = world_position - ray_origin
 		var ray_distance: float = to_creature.dot(ray_direction)
 		if ray_distance < 0.0 or ray_distance >= best_ray_distance:
@@ -442,7 +618,21 @@ func _update_follow_camera() -> void:
 	if selected == null:
 		clear_selection(false)
 		return
-	camera_rig.update_follow_target(world_3d.world_to_3d(selected.position))
+	camera_rig.update_follow_target(
+		_creature_visual_world_position(selected)
+	)
+
+func _creature_visual_world_position(
+	p_creature: CreatureStateScript
+) -> Vector3:
+	if p_creature == null or world_3d == null:
+		return Vector3.ZERO
+	var visual_world: Vector3 = (
+		world_3d.get_creature_visual_world_position(p_creature.id)
+	)
+	return visual_world if is_finite(visual_world.x) else (
+		world_3d.world_to_3d(p_creature.position)
+	)
 
 
 func _on_save_requested(p_slot: int = DEFAULT_SAVE_SLOT) -> void:
@@ -535,7 +725,7 @@ func _apply_tool_cursor() -> void:
 
 func _get_tool_cursor_shape(p_tool_name: String) -> int:
 	match p_tool_name:
-		"Water", "Food":
+		"Water", "Food", "Raise", "Lower", "Flatten":
 			return Input.CURSOR_CROSS
 		_:
 			return Input.CURSOR_ARROW
@@ -586,6 +776,7 @@ func update_tool_cursor_at_screen_position(p_screen_position: Vector2) -> bool:
 		or world_3d == null
 		or camera_rig == null
 		or _setup_open
+		or _neural_lab_open
 		or selected_tool == "Select"
 	):
 		if _tool_cursor != null:
@@ -606,13 +797,26 @@ func update_tool_cursor_at_screen_position(p_screen_position: Vector2) -> bool:
 	)
 	_tool_cursor.position = Vector3(
 		grid_center.x * world_3d.cell_size,
-		core.world.get_height_at_position(grid_center) + TOOL_CURSOR_Y_OFFSET,
+		world_3d.world_to_3d(grid_center).y - 0.55 + TOOL_CURSOR_Y_OFFSET,
 		grid_center.y * world_3d.cell_size
 	)
 
 	var valid_target: bool = not core.world.is_ocean_at_position(grid_center)
 	if selected_tool == "Food":
 		valid_target = valid_target and not core.world.is_fresh_water_at_position(grid_center)
+	elif selected_tool in ["Raise", "Lower", "Flatten"]:
+		var brush_area: Rect2i = _terraform_brush_area(grid_position)
+		for y in range(brush_area.position.y, brush_area.end.y):
+			for x in range(brush_area.position.x, brush_area.end.x):
+				if core.world.is_ocean_at_position(
+					Vector2(float(x) + 0.5, float(y) + 0.5)
+				):
+					valid_target = false
+	_tool_cursor.scale = (
+		Vector3(1.8, 1.0, 1.8)
+		if selected_tool in ["Raise", "Lower", "Flatten"]
+		else Vector3.ONE
+	)
 	_set_tool_cursor_color(valid_target)
 	_tool_cursor.visible = true
 	return valid_target
@@ -627,7 +831,7 @@ func _refresh_world_cursor(delta: float) -> void:
 		viewport == null
 		or viewport.gui_get_hovered_control() != null
 	)
-	if _setup_open or _save_load_busy or controls_hovered:
+	if _setup_open or _save_load_busy or _neural_lab_open or controls_hovered:
 		if _tool_cursor != null:
 			_tool_cursor.visible = false
 		_set_world_cursor_shape(Input.CURSOR_ARROW)
@@ -639,13 +843,22 @@ func _refresh_world_cursor(delta: float) -> void:
 		return
 
 	_tool_cursor.visible = false
+	var mouse_position: Vector2 = viewport.get_mouse_position()
+	if (
+		not _cursor_hover_dirty
+		and mouse_position.distance_squared_to(_cursor_hover_position)
+		< 1.0
+	):
+		return
 	_cursor_hover_timer -= maxf(delta, 0.0)
 	if _cursor_hover_timer > 0.0:
 		return
 	_cursor_hover_timer = CURSOR_HOVER_REFRESH_SECONDS
 	var hovered_creature: int = get_creature_id_at_screen_position(
-		viewport.get_mouse_position()
+		mouse_position
 	)
+	_cursor_hover_position = mouse_position
+	_cursor_hover_dirty = false
 	_set_world_cursor_shape(
 		Input.CURSOR_POINTING_HAND
 		if hovered_creature >= 0
@@ -660,6 +873,12 @@ func _set_tool_cursor_color(p_valid_target: bool) -> void:
 	var base_color: Color = Color(0.25, 0.55, 0.95)
 	if selected_tool == "Food":
 		base_color = Color(0.40, 0.90, 0.32)
+	elif selected_tool == "Raise":
+		base_color = Color(0.98, 0.76, 0.30)
+	elif selected_tool == "Lower":
+		base_color = Color(0.34, 0.72, 0.96)
+	elif selected_tool == "Flatten":
+		base_color = Color(0.74, 0.64, 0.96)
 	if not p_valid_target:
 		base_color = Color(0.95, 0.28, 0.20)
 	_tool_cursor_material.albedo_color = Color(

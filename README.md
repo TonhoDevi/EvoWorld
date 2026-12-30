@@ -1,6 +1,6 @@
 # EvoWorld
 
-EvoWorld é um laboratório 3D low-poly estilo PS1 onde criaturas herbívoras
+EvoWorld é um laboratório 3D low-poly de era PS2 onde criaturas herbívoras
 autônomas sobrevivem, buscam recursos, descansam, reproduzem-se e evoluem por
 neuroevolução. O projeto usa Godot 4.8, GDScript tipado e mantém a simulação
 determinística separada da visualização e da interface.
@@ -40,12 +40,15 @@ Para iniciar diretamente o projeto:
 - Botão `Select`: seleciona e acompanha uma criatura.
 - Botão `Water`: alterna água na célula clicada.
 - Botão `Food`: adiciona alimento na célula clicada.
+- Botões `Raise`, `Lower` e `Flatten`: editam um pincel 3x3 do relevo.
+- `Open Neural Lab`: pausa e abre a análise da criatura selecionada.
 - `F5`/`Ctrl+S`: salva o slot 1.
 - `F9`/`Ctrl+L`: carrega o slot 1.
 - Setup: configura seed, população, dimensões e preset.
 
 O HUD bloqueia eventos de mundo sobre painéis opacos, e abrir o setup pausa a
-simulação. Fechar ou cancelar restaura o estado de execução anterior.
+simulação. Fechar ou cancelar restaura o estado de execução anterior. O Neural
+Lab usa a mesma regra e restaura jogo correndo ou pausado conforme o estado real.
 
 ## Testes e validações
 
@@ -86,9 +89,11 @@ Perfil de frame da cena real com 1000 criaturas:
 & "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --path . --rendering-driver opengl3 --disable-vsync --max-fps 0 --script res://tools/run_frame_profile.gd -- --population 1000 --warmup 60 --frames 300 --budget-ms 16.67
 ```
 
-Em 29/12/2026, nesta máquina, três runs OpenGL3 da árvore final registraram
-p95 de 8,367 ms, 8,211 ms e 9,183 ms. A terceira registrou p99 13,381 ms,
-78 draw calls e 1000 criaturas.
+Após as correções de determinismo e save, três runs finais OpenGL3 em 30/12/2026
+registraram p95 de 7,328 ms, 7,248 ms e 9,375 ms. Os p99 foram 10,033 ms,
+9,257 ms e 25,405 ms, com 78 draw calls, até 87.466 primitivos e 1000
+criaturas. Os três gates p95 passaram abaixo de 16,67 ms; houve picos isolados
+de até 44,928 ms.
 Isso é evidência local, não uma garantia para outro hardware.
 
 Abra o projeto em modo headless:
@@ -102,12 +107,17 @@ Abra o projeto em modo headless:
 - `src/core`: relógio fixo, microbatches e núcleo da simulação.
 - `src/3d`: câmera, world e ferramentas 3D.
 - `src/world`: grade, terreno, água e alimento.
+- `src/world/biomes`: classificação e definição de habitats ecológicos.
 - `src/world3d`: chunks triangulares e shader de terreno.
 - `src/creatures`: estado e ciclo de vida das criaturas.
+- `src/creatures/behavior`: Utility AI e máquina persistente de ações.
 - `src/evolution`: sensores, rede neural e genética.
+- `src/evolution/phenotype`: traits visuais herdáveis e mutáveis.
+- `src/navigation`: flow fields, água, slope e perfis de travessia.
+- `src/godmode`: comandos validados e auditoria de intervenções.
 - `src/metrics`: métricas e experimentos headless.
 - `src/rendering`: representação visual da simulação.
-- `src/ui`: HUD e seleção de indivíduo.
+- `src/ui`: HUD, seleção de indivíduo e Neural Lab.
 - `tests`: testes unitários e runner experimental.
 - `docs`: arquitetura, evolução e experimentos.
 
@@ -116,11 +126,29 @@ Abra o projeto em modo headless:
 - O MVP possui uma espécie herbívora.
 - A neuroevolução não garante comportamento emergente ou melhoria.
 - A aceleração máxima disponível é 4×; não há garantia de um modo 100×.
-- A visualização 3D PS1 usa instancing e LOD; 1000 criaturas simuladas não
+- A visualização 3D PS2 low-poly usa instancing, culling e LOD; 1000 criaturas simuladas não
   implicam 1000 rigs individuais.
 - O benchmark headless não mede GPU; o perfil OpenGL3 é o gate visual local.
 - A experimentação inicial serve para validar mecânicas e reprodutibilidade,
   não para demonstrar inteligência geral ou convergência evolutiva.
+
+Na fase 2, 1000 criaturas foram testadas três vezes em zoom próximo (`28`) e
+três vezes em zoom global (`76`). Todos os gates de p95 passaram:
+
+- zoom 28: p95 `10,413`, `10,884` e `11,165 ms`;
+- zoom 76: p95 `10,886`, `11,715` e `11,701 ms`;
+- zoom próximo: 524–526 criaturas visíveis, 474–476 descartadas visualmente;
+- zoom global: 1000 visíveis, distribuídas em 945 LOD1 e 55 LOD2;
+- zoom global: 51.130 triângulos estimados de criaturas;
+- 78–79 draw calls totais, incluindo HUD.
+
+O culling remove somente submissões visuais. A simulação continua atualizando
+as 1000 entidades.
+
+Após o checkpoint de navegação 3D, as três repetições finais passaram com p95
+`15,077 / 13,403 / 11,257 ms` no zoom 76 e
+`12,949 / 13,483 / 15,918 ms` no zoom 28. O HUD adaptativo usa 33 draw calls
+no zoom global e 32 no próximo para a carga de 1000 criaturas.
 
 ## Ambiente atual
 
@@ -133,6 +161,9 @@ Abra o projeto em modo headless:
 - Campo contínuo de alimento com capacidade e difusão entre células.
 - Pulsos locais de alimento distribuídos pelo gerador reprodutível.
 - Ciclo dia/noite configurável e temperatura derivada do horário/clima.
+- Relevo mecânico autoritativo: a mesma altura dirige malha, picking, slope,
+  navegação, comandos de terreno e save.
+- Flow fields e margens de água evitam rota direta para o centro de lagos.
 
 ## Fisiologia atual
 
@@ -142,7 +173,12 @@ Abra o projeto em modo headless:
 - Resistência genética a doença e risco ambiental.
 - Reprodução sexual entre indivíduos compatíveis.
 - Rede recorrente de 16 entradas, 6 estados ocultos e 4 saídas.
-- Inspecção visual da atividade cerebral da criatura selecionada.
+- Capacidade de natação herdável e mutável.
+- Água rasa com lentidão/custo; água profunda limitada pela aptidão genética.
+- Neural Lab pausado com Utility AI, memória e herança apresentadas separadamente.
+
+O save atual é v5. Saves v4 migram aptidão de natação para `0` por segurança e
+invalidam alvos de água antigos que apontavam para o centro dos lagos.
 
 ## Reutilização MIT
 
@@ -157,4 +193,5 @@ licenças utilizadas estão registrados em [THIRD_PARTY_NOTICES.md](THIRD_PARTY_
 - [Experimentos](docs/EXPERIMENTS.md)
 - [Estratégia de agentes](docs/AGENT_STRATEGY.md)
 - [Plano de implementação](docs/IMPLEMENTATION_PLAN.md)
+- [Plano God Mode Ultra](docs/GOD_MODE_ULTRA_PLAN.md)
 - [Créditos de terceiros](THIRD_PARTY_NOTICES.md)

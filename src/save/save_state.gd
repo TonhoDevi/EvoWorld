@@ -110,7 +110,11 @@ func restore(p_core: Variant, p_data: Dictionary) -> bool:
 			0,
 			_variant_int(creature_data["max_population"], 180)
 		)
-	if not CreatureSaveStateScript.restore_system(p_core.creatures, creature_data):
+	if not CreatureSaveStateScript.restore_system(
+		p_core.creatures,
+		creature_data,
+		p_core.world
+	):
 		last_error = "failed_to_restore_creatures"
 		return false
 

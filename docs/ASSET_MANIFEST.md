@@ -5,7 +5,7 @@ tecnicos dos assets. Esta revisao nao altera GDScript nem integra assets no jogo
 
 ## Escopo e objetivo visual
 
-- Plataforma atual: Godot 4.x, com a direcao 3D e o estilo PS1 low-poly fornecida
+- Plataforma atual: Godot 4.x, com a direcao 3D e o estilo PS2 low-poly fornecida
   para esta etapa.
 - Meta principal: ate 1.000 criaturas simultaneas, instanciadas e visiveis sob
   regras configuraveis de carga, nao Node por criatura.
@@ -50,7 +50,7 @@ licenca ou a procedencia do binario de origem.
    terceiro precisa de licenca no estado atual. Essa ausencia nao autoriza
    incorporar esses arquivos no futuro sem registrar fonte e termos.
 
-## Direcao de arte 3D PS1 low-poly
+## Direcao de arte 3D PS2 low-poly
 
 - Silhueta: simples, arredondada e reconhecivel como herbivoro amistoso.
 - Geometria: formas primarias legiveis, facetas leves, sem detalhe anatomico
@@ -68,7 +68,7 @@ licenca ou a procedencia do binario de origem.
 - Contornos: nao usar contornos pesados por instancia; distinguir estado por cor,
   silhueta ou animacao curta.
 - Antialiasing e bordas: verificar aliasing em camera real; filtros de textura
-  nearest no estilo PS1, sem texturas decorativas caras.
+  nearest com silhuetas legíveis de era PS2, sem texturas decorativas caras.
 
 ## Orcamentos tecnicos para 1.000 criaturas
 

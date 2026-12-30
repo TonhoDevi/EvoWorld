@@ -138,6 +138,66 @@ Cada descendente combina ou herda parametros da rede e, opcionalmente, traços c
 - Evitar Node por criatura ate medir que o custo nao limita o MVP.
 - O limite de populacao sera configuravel e protegido por uma regra central.
 
+## Contratos da expansão God Mode Ultra
+
+Os contratos abaixo são independentes de cena e podem ser exercitados
+diretamente em testes headless:
+
+- `src/creatures/behavior/` define IDs estáveis, entrada normalizada, seleção
+  Utility AI e máquina persistente de ações. O kernel está integrado ao
+  `CreatureSystem`.
+- `src/evolution/phenotype/` concentra traits morfológicos limitados. `Genome`
+  herda, clona, cruza e muta esses dados sem alterar o fluxo RNG legado da rede
+  neural. O schema de save v3 persiste os traits, e `World3D` consome somente
+  dados visuais sem alterar o estado genético ou biológico.
+- `src/world/biomes/` classifica habitats a partir de altitude, relevo, umidade,
+  temperatura, solo e água. O classificador é puro e não modifica `WorldGrid`.
+  `WorldGrid` materializa IDs, solo, declividade e multiplicadores de capacidade
+  derivados, preservando o oceano como sentinela separada.
+- `src/godmode/` recebe comandos validados, prepara operações antes da aplicação
+  e registra efeitos. Água, alimento, `raise`, `lower` e `flatten` em `main.gd`
+  emitem esses comandos ao domínio. Terreno alterado recalcula somente o bairro
+  dirty e preserva o campo de água.
+- `src/navigation/` expõe perfis de travessia e campos compartilhados para água,
+  alimento e abrigo. O módulo não escolhe objetivos nem altera fisiologia.
+
+Esses módulos estabelecem fronteiras de domínio. UI, câmera e renderer não
+aplicam regras e `World3D` continua somente como observador do estado.
+
+O `CreatureBehaviorController` integra Utility AI ao fixed-step real: reutiliza
+um selector, entrada e score buffer compartilhados; cada criatura persiste apenas
+seu estado de ação, compromisso, timer, alvo e razões de decisão. Movimento de
+exploração continua vindo da rede neural, enquanto ações direcionadas combinam o
+alvo de domínio com flow field, margem segura e uma modulação neural limitada.
+Steering valida a aptidão de natação, água, slope e canto diagonal antes de
+produzir uma posição lógica.
+
+Na fase 2, cada criatura possui um `MemoryStore` próprio com 12 registros por
+default e no máximo 16. O store lembra alimento, água, abrigo, perigo e relações,
+decai por delta de simulação e apenas propõe candidatos/evitação à Utility AI.
+Alvos diretos continuam prioritários; uma memória só é usada quando a percepção
+atual não fornece recurso válido.
+
+`TerritorySystem` é compartilhado pelo `CreatureSystem`, indexado por buckets e
+atualizado em lotes no fim do macrostep. Cada criatura possui um owner ID;
+familiaridade permanece limitada a 32 células por owner. Memória e território
+não chamam renderização, UI ou RNG visual.
+
+O schema de save anterior, v3, persistia fenótipo, capacidade-base, intenção
+comportamental e cache sensor com `revision_lag`, mantendo a cadência entre uma
+execução contínua e uma retomada.
+
+O schema v4 criou stores vazios e um território válido
+para saves anteriores. Saves v4 persistem memória por criatura, origem e ID do
+alvo lembrado, pending claims territoriais, cursor de batch e toda a cadência
+necessária para retomar um microbatch sem decay multiplicado por seis.
+
+O schema atual é v5. A migração `4→5` adiciona `swimming_capacity`, estado de
+travamento/repath e invalida caches sensores antigos que apontavam para o centro
+de lagos. Altura, água, revisões de terreno/recurso e biomas são restaurados antes
+da primeira consulta de navegação. Caches de flow field e posições interpoladas
+do renderer são derivados e nunca substituem o estado persistido.
+
 ## Testabilidade
 
 Testes unitarios exercitam o nucleo sem cenas:
@@ -169,8 +229,14 @@ A direcao 3D aprovada substitui a apresentacao 2D por uma cena 3D top-down isome
 
 - `main.gd` instancia o `SimulationCore` existente e avanca o nucleo em `_physics_process(delta)`, mantendo o mesmo fixed-step clock independente da taxa de renderizacao.
 - `src/3d/world_3d.gd` observa o estado de `WorldGrid` e `CreatureSystem` sem aplicar regras biologicas. Ele constroi um unico `ArrayMesh` continuo para o terreno, um `MultiMesh` para alimento renovavel e um `MultiMesh` para criaturas, com capacidade visual prevista de ate 1000 instancias. Nao existe um Node por celula ou por criatura.
-- O terreno usa o campo de altura ecologico existente quando disponivel e aplica cores por bioma para uma leitura low-poly compacta no Renderer Compatibility.
+- O terreno usa diretamente o `height_field` autoritativo do núcleo. A projeção
+  aplica somente uma escala vertical global; não soma relevo escondido por tipo
+  de terreno. Malha, ray picking, slope, navegação e save enxergam a mesma origem.
 - `src/3d/camera_rig.gd` fornece uma camera ortografica isometrica, reset em R/Home, pan por WASD/setas ou botao do meio e zoom por roda. O foco e limitado ao retangulo continuo do mundo.
+- `World3D` mantém posição, yaw e passo visuais independentes da posição lógica.
+  LOD0 usa 60 Hz e LODs distantes atualizam com cadência menor.
+- O painel neural não é persistente. O `NeuralLab` é criado sob demanda, pausa a
+  simulação e restaura exatamente o estado de execução anterior ao fechar.
 - `src/core/world_boundaries.gd` concentra operacoes puras de limite e conversao entre coordenadas de grade e coordenadas 3D. Esse modulo pode ser usado por testes headless sem carregar a cena.
 - A populacao inicial continua limitada ao nucleo existente e nao foi elevado artificialmente para 1000 nesta fundacao.
 

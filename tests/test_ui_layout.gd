@@ -183,8 +183,22 @@ func test_size(p_size: Vector2i) -> void:
 		"brain exists at " + str(p_size)
 	)
 	check(
-		hud.find_child("BrainView", true, false) != null,
-		"brain visualization exists at " + str(p_size)
+		hud.find_child("BrainView", true, false) == null,
+		"permanent brain visualization is removed at " + str(p_size)
+	)
+	check(
+		hud.find_child("OpenNeuralLabButton", true, false) != null,
+		"compact Neural Lab launcher exists at " + str(p_size)
+	)
+	check(
+		(hud.find_child("OpenNeuralLabButton", true, false) as Button).disabled,
+		"Neural Lab launcher waits for a creature selection at " + str(p_size)
+	)
+	check(
+		(hud.find_child("RaiseToolButton", true, false) as Button) != null
+			and (hud.find_child("LowerToolButton", true, false) as Button) != null
+			and (hud.find_child("FlattenToolButton", true, false) as Button) != null,
+		"terrain God Mode controls exist at " + str(p_size)
 	)
 	check(
 		hud.find_child("MetricsPanel", true, false) != null,
@@ -234,6 +248,23 @@ func test_size(p_size: Vector2i) -> void:
 		"population metric card is populated at " + str(p_size)
 	)
 	check_visible_controls(hud, p_size, "main HUD")
+	hud.update_inspector("No creature selected")
+	check(
+		not (hud.find_child("LeftPanel", true, false) as Control).visible
+			and not (hud.find_child("RightPanel", true, false) as Control).visible,
+		"empty selection hides nonessential inspection panels at " + str(p_size)
+	)
+	hud.update_inspector("ID 1 | Gen 0")
+	check(
+		(hud.find_child("LeftPanel", true, false) as Control).visible
+			and (hud.find_child("RightPanel", true, false) as Control).visible,
+		"selection restores inspection panels at " + str(p_size)
+	)
+	hud.set_compact_mode(true)
+	check(
+		not (hud.find_child("MetricsPanel", true, false) as Control).visible,
+		"1000-creature compact mode removes redundant metrics at " + str(p_size)
+	)
 
 	viewport.free()
 	await process_frame
@@ -266,7 +297,7 @@ func check_main_mouse_filters(p_hud: HUDScript, p_size: Vector2i) -> void:
 		"BrainPanel",
 		"InspectorPanel",
 		"LineagePanel",
-		"BrainView",
+		"NeuralLabLauncherSummary",
 		"MetricsSparkline",
 	]:
 		var control: Control = p_hud.find_child(node_name, true, false) as Control
@@ -305,6 +336,10 @@ func check_hud_panel_spacing(p_hud: HUDScript, p_size: Vector2i) -> void:
 			and metrics_panel.size.x >= 600.0
 			and metrics_panel.size.x <= 840.0,
 		"metrics card uses the intended responsive width at " + str(p_size)
+	)
+	check(
+		right_panel != null and right_panel.size.y <= 270.0,
+		"Neural Lab launcher panel stays compact at " + str(p_size)
 	)
 
 func check(p_condition: bool, p_label: String) -> void:

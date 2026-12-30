@@ -54,7 +54,8 @@ Arquitetura:
 - 16 entradas;
 - 6 neurônios ocultos;
 - 4 saídas;
-- ativação `tanh` escondida e nas saídas.
+- ativação `tanh` escondida, `tanh` em movimento X/Y e sigmoide nas duas
+  saídas de modulação.
 
 A camada oculta usa memória recorrente curta. Quatro saídas representam
 movimento X, movimento Y, desejo de descanso e desejo social. O vetor de
@@ -62,6 +63,10 @@ movimento é limitado ao comprimento unitário.
 
 O custo de inferência é proporcional a `entrada × oculto + oculto × saída`,
 aproximadamente `16 × 6 + 6 × 4` multiplicações/somas por criatura e passo.
+
+Neste marco, somente movimento X/Y participa da mecânica. As saídas 2 e 3 ainda
+são calculadas e aparecem no Neural Lab como “computadas, ainda sem efeito
+mecânico”; elas não são apresentadas como causa falsa de descanso ou socialização.
 
 ## Genoma
 
@@ -77,10 +82,71 @@ O genoma inclui:
 - sexo;
 - vida máxima;
 - resistência a doença;
-- eficiência de descanso.
+- eficiência de descanso;
+- capacidade de natação normalizada de `0` a `1`;
+- um `Phenotype` com traits morfológicos limitados e herdáveis.
 
 Pesos são inicializados aleatoriamente com base no seed da criatura. O genoma
 não contém uma política vencedora pré-programada.
+
+## Contrato de fenótipo
+
+O fenótipo separa aparência e adaptação visual dos pesos neurais. A primeira
+versão controla tamanho corporal, hue, padrões, proporção das pernas, cauda,
+orelhas, chifres, pelagem, crânio, adaptação térmica e reserva de gordura.
+
+Traits permanecem dentro de limites definidos, são herdados por crossover,
+podem receber mutações raras e produzem dados simples para persistência futura.
+A randomização e a mutação do fenótipo usam RNG derivados, preservando o fluxo
+aleatório legado da neuroevolução. O schema de save v3 inclui e restaura todos
+os traits. A renderização 3D converte esses valores em cor, escala, plenitude,
+proporção de pernas/cabeça, orelhas, cauda, chifres e padrão de pelagem em um
+único MultiMesh.
+
+## Natação e travessia
+
+A capacidade de natação é um trait genético independente dos pesos neurais.
+Água rasa é transitável por toda criatura, com velocidade menor e custo
+energético maior. Água profunda exige `swimming_capacity` igual ou maior que a
+profundidade normalizada. O gene usa RNG derivado, portanto inicialização e
+mutação não consomem o fluxo legado dos pesos, e é salvo pelo schema v5.
+
+O oceano continua infranqueável. Criaturas bebem em margem seca ou água rasa
+adjacente; o alvo nunca precisa apontar para o centro profundo de um lago. Uma
+célula tornada intransitável faz a criatura esperar e solicitar reavaliação,
+sem teletransporte.
+
+## Kernel comportamental isolado
+
+`UtilityGoalSelector` seleciona objetivos por escores normalizados com empate
+determinístico, histerese e compromisso mínimo. `ActionStateMachine` executa
+transições persistentes como buscar, viajar, consumir, descansar, fugir e
+acasalar.
+
+Esse kernel já é integrado ao `CreatureSystem`. Recurso, descanso, hidratação,
+alimentação e reprodução seguem objetivo e ação persistentes. `NavigationFieldSystem`
+produz o próximo passo para água, comida e abrigo; steering aplica obstáculo,
+slope, separação e aptidão de natação. A rede neural continua movimentando
+exploração e modula trajetórias direcionadas sem ultrapassar obstáculos.
+
+## Memória, familiaridade e território
+
+As criaturas armazenam no máximo 12–16 memórias de domínio. Uma observação
+repetida atualiza o slot existente; alvos sem resultado útil decaem e podem ser
+substituídos por evidência melhor. Memórias de perigo alimentam evitação, mas não
+selecionam uma ação diretamente.
+
+Comer, beber, descansar e reproduzir com sucesso fortalecem memória e enviam uma
+visita produtiva para o sistema territorial. Famílias, grupos e espécie ainda não
+possuem regras adicionais de defesa; nesta fase, território e familiaridade são
+considerações modestas para abrigo e exploração.
+
+O requisito de causalidade permanece: chegar a uma lembrança de água que não
+existe mais registra falha e encerra a ação. Não há teletransporte, hidratação
+gratuita ou rota roteirizada para ocultar alvo inválido.
+
+A ação `MATE` reaplica a identidade do parceiro escolhido e respeita o cooldown
+dos dois indivíduos. Reavaliação com outro parceiro exige nova seleção de objetivo.
 
 ## Reprodução e mutação
 

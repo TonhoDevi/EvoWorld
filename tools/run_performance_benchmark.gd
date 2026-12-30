@@ -17,6 +17,7 @@ func _initialize() -> void:
 	var population_set: bool = bool(arguments.get("population_set", false))
 	var gate_requested: bool = bool(arguments.get("gate", false))
 	var write_baseline: bool = bool(arguments.get("write_baseline", false))
+	var profile_requested: bool = bool(arguments.get("profile", false))
 
 	if gate_requested or write_baseline:
 		if not population_set:
@@ -43,7 +44,11 @@ func _initialize() -> void:
 
 	var measured: Dictionary = {}
 	for current_population: int in populations:
-		measured = _run_population(current_population, steps)
+		measured = _run_population(
+			current_population,
+			steps,
+			profile_requested
+		)
 
 	if write_baseline:
 		if not _write_baseline(measured, population if population > 0 else 250, steps):
@@ -73,7 +78,11 @@ func _initialize() -> void:
 	print("EVOWORLD_PERFORMANCE_BENCHMARK_END")
 	quit(0)
 
-func _run_population(p_initial_population: int, p_steps: int) -> Dictionary:
+func _run_population(
+	p_initial_population: int,
+	p_steps: int,
+	p_profile_enabled: bool = false
+) -> Dictionary:
 	var core: SimulationCoreScript = SimulationCoreScript.new(
 		BENCHMARK_SEED,
 		WORLD_WIDTH,
@@ -83,6 +92,7 @@ func _run_population(p_initial_population: int, p_steps: int) -> Dictionary:
 		"temperate",
 		180.0
 	)
+	core.creatures.set_profiling_enabled(p_profile_enabled)
 
 	var memory_static_before: int = _read_memory_monitor(Performance.MEMORY_STATIC)
 	var started_usec: int = Time.get_ticks_usec()
@@ -132,6 +142,15 @@ func _run_population(p_initial_population: int, p_steps: int) -> Dictionary:
 			_max_value(step_samples),
 		]
 	)
+	if p_profile_enabled:
+		print(
+			"BENCHMARK_PROFILE "
+			+ JSON.stringify(core.creatures.last_step_profile)
+			+ " navigation="
+			+ JSON.stringify(
+				core.creatures.get_navigation_cache_profile()
+			)
+		)
 	return {
 		"wall_time_ms": wall_time_ms,
 		"steps_per_second": steps_per_second,
@@ -147,6 +166,7 @@ func _parse_arguments() -> Dictionary:
 		"steps_set": false,
 		"gate": false,
 		"write_baseline": false,
+		"profile": false,
 	}
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	for i in range(args.size()):
@@ -163,6 +183,8 @@ func _parse_arguments() -> Dictionary:
 				result["gate"] = true
 			"--write-baseline":
 				result["write_baseline"] = true
+			"--profile":
+				result["profile"] = true
 	return result
 
 func _read_baseline() -> Dictionary:

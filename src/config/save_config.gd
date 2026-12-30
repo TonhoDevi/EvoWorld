@@ -2,7 +2,7 @@ class_name SaveConfig
 extends RefCounted
 
 const SAVE_FORMAT: String = "evoworld-save"
-const SAVE_FORMAT_VERSION: int = 2
+const SAVE_FORMAT_VERSION: int = 5
 const CURRENT_VERSION: int = SAVE_FORMAT_VERSION
 const SAVE_VERSION: int = SAVE_FORMAT_VERSION
 const CURRENT_SAVE_VERSION: int = SAVE_FORMAT_VERSION

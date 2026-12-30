@@ -1,9 +1,9 @@
 class_name EvoWorldHUD
 extends CanvasLayer
 
-const EvoWorldBrainViewScript = preload("res://src/ui/brain_view.gd")
 const EvoWorldMetricsViewScript = preload("res://src/ui/metrics_view.gd")
 const EvoWorldStartupWorldSetupScript = preload("res://src/ui/startup_world_setup.gd")
+const NeuralLabScript = preload("res://src/ui/neural_lab/neural_lab.gd")
 const CreatureStateScript = preload("res://src/creatures/creature_state.gd")
 
 signal pause_requested
@@ -13,6 +13,9 @@ signal world_setup_requested(seed: int, population: int, width: int, height: int
 signal setup_cancelled
 signal world_setup_opened
 signal world_setup_closed
+signal neural_lab_requested
+signal neural_lab_opened
+signal neural_lab_closed
 
 var _root: Control = null
 var _main_ui: Control = null
@@ -34,9 +37,11 @@ var _metric_deaths_label: Label = null
 var _metric_food_label: Label = null
 var _display_font: FontFile = null
 var _mono_font: FontFile = null
-var _brain_view: EvoWorldBrainViewScript = null
 var _metrics_view: EvoWorldMetricsViewScript = null
 var _startup_setup: EvoWorldStartupWorldSetupScript = null
+var _neural_lab: NeuralLabScript = null
+var _neural_lab_button: Button = null
+var _brain_summary_label: Label = null
 var _pause_button: Button = null
 var _setup_button: Button = null
 var _speed_buttons: Dictionary[String, Button] = {}
@@ -44,6 +49,7 @@ var _tool_buttons: Dictionary[String, Button] = {}
 var _running: bool = true
 var _active_tool: String = "Select"
 var _main_ui_tween: Tween = null
+var _compact_mode: bool = false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -187,7 +193,7 @@ func _build_top_bar() -> void:
 	tools_box.name = "ToolsPanel"
 	tools_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	tools_box.add_theme_constant_override("separation", 2)
-	tools_box.custom_minimum_size = Vector2(254.0, 0.0)
+	tools_box.custom_minimum_size = Vector2(368.0, 0.0)
 	row.add_child(tools_box)
 
 	var tools_label := Label.new()
@@ -202,13 +208,20 @@ func _build_top_bar() -> void:
 	tools_row.add_theme_constant_override("separation", 5)
 	tools_box.add_child(tools_row)
 
-	for tool_name: String in ["Select", "Water", "Food"]:
+	for tool_name: String in [
+		"Select",
+		"Water",
+		"Food",
+		"Raise",
+		"Lower",
+		"Flatten",
+	]:
 		var tool_button := Button.new()
 		tool_button.name = tool_name + "ToolButton"
 		tool_button.text = tool_name
 		tool_button.toggle_mode = true
 		tool_button.focus_mode = Control.FOCUS_ALL
-		tool_button.custom_minimum_size = Vector2(70.0, 36.0)
+		tool_button.custom_minimum_size = Vector2(56.0, 36.0)
 		_style_button(tool_button)
 		tool_button.pressed.connect(_on_tool_pressed.bind(tool_name))
 		tools_row.add_child(tool_button)
@@ -365,7 +378,7 @@ func _build_right_panel() -> void:
 	var brain_column := VBoxContainer.new()
 	brain_column.name = "BrainColumn"
 	brain_column.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	brain_column.add_theme_constant_override("separation", 5)
+	brain_column.add_theme_constant_override("separation", 8)
 	brain_margin.add_child(brain_column)
 
 	var brain_header := HBoxContainer.new()
@@ -375,7 +388,7 @@ func _build_right_panel() -> void:
 
 	var brain_title := Label.new()
 	brain_title.name = "BrainTitle"
-	brain_title.text = "NEURAL BRAIN"
+	brain_title.text = "NEURAL OBSERVATORY"
 	brain_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	brain_title.add_theme_font_size_override("font_size", 14)
 	brain_title.add_theme_color_override("font_color", Color(0.59, 0.98, 0.86, 1.0))
@@ -383,24 +396,42 @@ func _build_right_panel() -> void:
 
 	var brain_status := Label.new()
 	brain_status.name = "BrainStatus"
-	brain_status.text = "LIVE WEIGHTS"
+	brain_status.text = "ON DEMAND"
 	brain_status.add_theme_font_size_override("font_size", 10)
 	brain_status.add_theme_color_override("font_color", Color(0.98, 0.78, 0.31, 1.0))
 	brain_header.add_child(brain_status)
 
 	var brain_subtitle := Label.new()
 	brain_subtitle.name = "BrainSubtitle"
-	brain_subtitle.text = "16 inputs  /  6 hidden  /  4 outputs"
+	brain_subtitle.text = "Utility AI · memória · evolução"
 	brain_subtitle.add_theme_font_size_override("font_size", 11)
 	brain_subtitle.add_theme_color_override("font_color", Color(0.64, 0.78, 0.78, 1.0))
 	brain_column.add_child(brain_subtitle)
 
-	_brain_view = EvoWorldBrainViewScript.new()
-	_brain_view.name = "BrainView"
-	_brain_view.custom_minimum_size = Vector2(220.0, 230.0)
-	_brain_view.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_brain_view.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	brain_column.add_child(_brain_view)
+	_brain_summary_label = Label.new()
+	_brain_summary_label.name = "NeuralLabLauncherSummary"
+	_brain_summary_label.text = (
+		"Select an animal to inspect its live goal, route, memory and inherited traits."
+	)
+	_brain_summary_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_brain_summary_label.custom_minimum_size = Vector2(220.0, 58.0)
+	_brain_summary_label.size_flags_vertical = Control.SIZE_FILL
+	_brain_summary_label.clip_text = true
+	_brain_summary_label.add_theme_color_override(
+		"font_color",
+		Color(0.74, 0.84, 0.83, 1.0)
+	)
+	brain_column.add_child(_brain_summary_label)
+
+	_neural_lab_button = Button.new()
+	_neural_lab_button.name = "OpenNeuralLabButton"
+	_neural_lab_button.text = "Open Neural Lab"
+	_neural_lab_button.disabled = true
+	_neural_lab_button.focus_mode = Control.FOCUS_ALL
+	_neural_lab_button.custom_minimum_size = Vector2(0.0, 38.0)
+	_style_button(_neural_lab_button)
+	_neural_lab_button.pressed.connect(_on_neural_lab_requested)
+	brain_column.add_child(_neural_lab_button)
 
 func _build_metrics_panel() -> void:
 	_metrics_panel = PanelContainer.new()
@@ -605,7 +636,7 @@ func _apply_responsive_layout() -> void:
 	_lineage_panel.position = Vector2(8.0, 16.0 + inspector_height)
 	_lineage_panel.size = Vector2(left_width - 16.0, lineage_height)
 
-	var right_height: float = clampf(height * 0.54, 380.0, 500.0)
+	var right_height: float = clampf(height * 0.28, 190.0, 260.0)
 	_right_panel.position = Vector2(maxf(width - right_width - edge, 0.0), panel_top)
 	_right_panel.size = Vector2(right_width, right_height)
 	_right_panel.custom_minimum_size = Vector2(right_width, right_height)
@@ -691,8 +722,14 @@ func _wire_main_focus_navigation() -> void:
 	_tool_buttons["Water"].focus_neighbor_left = _tool_buttons["Select"].get_path()
 	_tool_buttons["Water"].focus_neighbor_right = _tool_buttons["Food"].get_path()
 	_tool_buttons["Food"].focus_neighbor_left = _tool_buttons["Water"].get_path()
-	_tool_buttons["Food"].focus_neighbor_right = _setup_button.get_path()
-	_setup_button.focus_neighbor_left = _tool_buttons["Food"].get_path()
+	_tool_buttons["Food"].focus_neighbor_right = _tool_buttons["Raise"].get_path()
+	_tool_buttons["Raise"].focus_neighbor_left = _tool_buttons["Food"].get_path()
+	_tool_buttons["Raise"].focus_neighbor_right = _tool_buttons["Lower"].get_path()
+	_tool_buttons["Lower"].focus_neighbor_left = _tool_buttons["Raise"].get_path()
+	_tool_buttons["Lower"].focus_neighbor_right = _tool_buttons["Flatten"].get_path()
+	_tool_buttons["Flatten"].focus_neighbor_left = _tool_buttons["Lower"].get_path()
+	_tool_buttons["Flatten"].focus_neighbor_right = _setup_button.get_path()
+	_setup_button.focus_neighbor_left = _tool_buttons["Flatten"].get_path()
 
 func _on_pause_pressed() -> void:
 	_running = not _running
@@ -781,6 +818,50 @@ func set_time_scale(p_time_scale: float) -> void:
 func set_active_tool(p_tool_name: String) -> void:
 	_set_tool_selection(p_tool_name)
 
+func set_compact_mode(p_enabled: bool) -> void:
+	_compact_mode = p_enabled
+	if _metrics_panel != null:
+		_metrics_panel.visible = not _compact_mode
+
+func open_neural_lab(
+	p_creature: CreatureStateScript,
+	p_decision_trace: Dictionary
+) -> bool:
+	if p_creature == null:
+		return false
+	_ensure_neural_lab()
+	_neural_lab.open_for_creature(
+		p_creature,
+		p_decision_trace,
+		_neural_lab_button
+	)
+	return true
+
+func close_neural_lab() -> void:
+	if _neural_lab != null:
+		_neural_lab.close_lab()
+
+func is_neural_lab_open() -> bool:
+	return _neural_lab != null and _neural_lab.is_lab_open()
+
+func _ensure_neural_lab() -> void:
+	if _neural_lab != null:
+		return
+	_neural_lab = NeuralLabScript.new()
+	_neural_lab.name = "NeuralLab"
+	_neural_lab.lab_opened.connect(_on_neural_lab_opened)
+	_neural_lab.lab_closed.connect(_on_neural_lab_closed)
+	_root.add_child(_neural_lab)
+
+func _on_neural_lab_requested() -> void:
+	neural_lab_requested.emit()
+
+func _on_neural_lab_opened() -> void:
+	neural_lab_opened.emit()
+
+func _on_neural_lab_closed() -> void:
+	neural_lab_closed.emit()
+
 func update_status(p_snapshot: Dictionary, p_running: bool, p_time_scale: float) -> void:
 	if _status_label == null:
 		return
@@ -824,10 +905,14 @@ func update_inspector(p_text: String) -> void:
 		return
 	var empty_selection: bool = p_text.strip_edges() == "No creature selected"
 	if empty_selection:
+		_left_panel.visible = false
+		_right_panel.visible = false
 		_inspector_badge.text = "AWAITING"
 		_inspector_badge.add_theme_color_override("font_color", Color(0.98, 0.78, 0.31, 1.0))
 		_inspector_label.text = "No creature selected\n\nChoose Select, then click a creature in the world."
 	else:
+		_left_panel.visible = true
+		_right_panel.visible = true
 		_inspector_badge.text = "TRACKING"
 		_inspector_badge.add_theme_color_override("font_color", Color(0.62, 0.98, 0.77, 1.0))
 		_inspector_label.text = p_text
@@ -852,11 +937,19 @@ func update_lineage(p_creature: CreatureStateScript) -> void:
 	)
 
 func update_brain(p_creature: CreatureStateScript) -> void:
-	if _brain_view == null:
+	if _neural_lab_button == null:
 		return
 	if p_creature == null:
-		_brain_view.clear()
+		_neural_lab_button.disabled = true
+		_brain_summary_label.text = (
+			"Select an animal to inspect its live goal, route, memory and inherited traits."
+		)
 		update_lineage(null)
 		return
-	_brain_view.set_creature(p_creature)
+	_neural_lab_button.disabled = false
+	_brain_summary_label.text = (
+		"ID " + str(p_creature.id)
+		+ " · geração " + str(p_creature.generation)
+		+ "\nUtility AI escolhe; Navigation rotas; rede modula movimento."
+	)
 	update_lineage(p_creature)

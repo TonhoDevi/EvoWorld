@@ -1,5 +1,9 @@
 # Plano incremental de implementacao — EvoWorld
 
+> Este arquivo e mantido como registro historico do MVP. O planejamento ativo
+> da expansao 3D/God Mode, aprovado depois da validacao do nucleo, esta em
+> [GOD_MODE_ULTRA_PLAN.md](GOD_MODE_ULTRA_PLAN.md).
+
 ## Restricoes
 
 - Prazo: tres dias.

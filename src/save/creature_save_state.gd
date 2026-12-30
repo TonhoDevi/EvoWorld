@@ -3,6 +3,10 @@ extends RefCounted
 
 const CreatureStateScript = preload("res://src/creatures/creature_state.gd")
 const GenomeScript = preload("res://src/evolution/genome.gd")
+const ActionStateScript = preload("res://src/creatures/behavior/action_state.gd")
+const BehaviorTypesScript = preload("res://src/creatures/behavior/behavior_types.gd")
+const MemoryStoreScript = preload("res://src/creatures/memory/memory_store.gd")
+const TerritorySystemScript = preload("res://src/ecology/territory/territory_system.gd")
 
 static func capture_system(p_creatures: Variant) -> Dictionary:
 	if p_creatures == null:
@@ -29,6 +33,8 @@ static func capture_system(p_creatures: Variant) -> Dictionary:
 		"birth_count": int(p_creatures.birth_count),
 		"death_count": int(p_creatures.death_count),
 		"food_obtained_total": float(p_creatures.food_obtained_total),
+		"sensor_cache": p_creatures._sensor_system.capture_state(),
+		"territory": p_creatures.capture_territory_state(),
 		"creatures": creature_data,
 	}
 
@@ -62,6 +68,10 @@ static func capture_creature(p_creature: Variant) -> Dictionary:
 		"immunity_remaining": float(p_creature.immunity_remaining),
 		"health": float(p_creature.health),
 		"resting": bool(p_creature.resting),
+		"navigation_stuck_seconds": float(p_creature.navigation_stuck_seconds),
+		"navigation_repath_count": int(p_creature.navigation_repath_count),
+		"behavior": _capture_behavior(p_creature),
+		"memory": p_creature.memory.to_json_safe_data(),
 		"hidden_state": hidden_state,
 		"observations": observations,
 		"neural_decision": [
@@ -101,14 +111,24 @@ static func capture_genome(p_genome: Variant) -> Dictionary:
 		"lifespan": float(p_genome.lifespan),
 		"disease_resistance": float(p_genome.disease_resistance),
 		"rest_efficiency": float(p_genome.rest_efficiency),
+		"swimming_capacity": float(p_genome.get_swimming_capacity()),
+		"phenotype": p_genome.capture_phenotype(),
 	}
 
-static func restore_system(p_creatures: Variant, p_data: Dictionary) -> bool:
+static func restore_system(
+	p_creatures: Variant,
+	p_data: Dictionary,
+	p_world: Variant = null
+) -> bool:
 	if p_creatures == null or p_data.is_empty():
 		return false
 
 	p_creatures.next_id = maxi(_variant_int(p_data.get("next_id", 1), 1), 1)
-	p_creatures.max_population = maxi(_variant_int(p_data.get("max_population", 180), 180), 1)
+	p_creatures.max_population = clampi(
+		_variant_int(p_data.get("max_population", 180), 180),
+		1,
+		TerritorySystemScript.HARD_MAX_OWNERS
+	)
 	p_creatures._mutation_enabled = bool(p_data.get("mutation_enabled", true))
 	p_creatures.birth_count = maxi(_variant_int(p_data.get("birth_count", 0), 0), 0)
 	p_creatures.death_count = maxi(_variant_int(p_data.get("death_count", 0), 0), 0)
@@ -139,11 +159,29 @@ static func restore_system(p_creatures: Variant, p_data: Dictionary) -> bool:
 
 	_restore_rng(p_creatures._rng, p_data.get("rng", {}))
 	p_creatures._creature_buckets_current = false
-	p_creatures.invalidate_sensor_index()
+	p_creatures._bucket_population_count = 0
+	p_creatures._dead_count_pending = -1
+	p_creatures.configure_for_world(p_world)
+	p_creatures.invalidate_navigation_index()
+	var territory_data: Dictionary = p_data.get("territory", {})
+	if (
+		not p_creatures.restore_territory_state(
+			p_world,
+			territory_data
+		)
+	):
+		return false
+	var sensor_cache: Dictionary = p_data.get("sensor_cache", {})
+	if p_world == null or not p_creatures._sensor_system.restore_state(p_world, sensor_cache):
+		p_creatures.invalidate_sensor_index()
 	return true
 
-static func restore(p_creatures: Variant, p_data: Dictionary) -> bool:
-	return restore_system(p_creatures, p_data)
+static func restore(
+	p_creatures: Variant,
+	p_data: Dictionary,
+	p_world: Variant = null
+) -> bool:
+	return restore_system(p_creatures, p_data, p_world)
 
 static func restore_creature(p_data: Dictionary) -> CreatureStateScript:
 	var genome: GenomeScript = restore_genome(p_data.get("genome", {}))
@@ -175,6 +213,22 @@ static func restore_creature(p_data: Dictionary) -> CreatureStateScript:
 	creature.immunity_remaining = float(p_data.get("immunity_remaining", 0.0))
 	creature.health = float(p_data.get("health", 1.0))
 	creature.resting = bool(p_data.get("resting", false))
+	creature.navigation_stuck_seconds = clampf(
+		float(p_data.get("navigation_stuck_seconds", 0.0)),
+		0.0,
+		60.0
+	)
+	creature.navigation_repath_count = maxi(
+		_variant_int(p_data.get("navigation_repath_count", 0), 0),
+		0
+	)
+	_restore_behavior(creature, p_data.get("behavior", {}))
+	var restored_memory: MemoryStoreScript = MemoryStoreScript.from_dictionary(
+		p_data.get("memory", {})
+	)
+	if restored_memory == null:
+		return null
+	creature.memory = restored_memory
 
 	var hidden_data: Array = p_data.get("hidden_state", [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
 	creature.hidden_state.resize(6)
@@ -231,7 +285,113 @@ static func restore_genome(p_data: Dictionary) -> GenomeScript:
 	genome.lifespan = float(p_data.get("lifespan", 70.0))
 	genome.disease_resistance = float(p_data.get("disease_resistance", 1.0))
 	genome.rest_efficiency = float(p_data.get("rest_efficiency", 1.0))
+	genome.swimming_capacity = float(p_data.get("swimming_capacity", 0.0))
+	genome.apply_phenotype(p_data.get("phenotype", {}))
 	return genome
+
+static func _capture_behavior(p_creature: Variant) -> Dictionary:
+	var state: ActionStateScript = p_creature.behavior_state
+	if state == null:
+		state = ActionStateScript.new()
+	var target_available: bool = bool(p_creature.behavior_target_available)
+	var target_position: Vector2 = (
+		p_creature.behavior_target_position
+		if target_available
+		else Vector2.ZERO
+	)
+	return {
+		"goal_id": int(state.goal_id),
+		"action_id": int(state.action_id),
+		"goal_score": float(state.goal_score),
+		"goal_elapsed": float(state.goal_elapsed),
+		"action_elapsed": float(state.action_elapsed),
+		"goal_commit_remaining": float(state.goal_commit_remaining),
+		"action_commit_remaining": float(state.action_commit_remaining),
+		"transition_count": int(state.transition_count),
+		"last_selection_reason_id": int(state.last_selection_reason_id),
+		"last_transition_reason_id": int(state.last_transition_reason_id),
+		"last_event_id": int(state.last_event_id),
+		"reevaluation_remaining": float(p_creature.behavior_reevaluation_remaining),
+		"reevaluation_count": int(p_creature.behavior_reevaluation_count),
+		"target_available": target_available,
+		"target_goal_id": int(p_creature.behavior_target_goal),
+		"target_position": [float(target_position.x), float(target_position.y)],
+		"target_creature_id": int(p_creature.behavior_target_creature_id),
+		"target_is_memory": bool(p_creature.behavior_target_is_memory),
+		"target_memory_id": int(p_creature.behavior_target_memory_id),
+		"target_source": (
+			"memory"
+			if target_available and p_creature.behavior_target_is_memory
+			else "direct"
+			if target_available
+			else "none"
+		),
+	}
+
+static func _restore_behavior(
+	p_creature: CreatureStateScript,
+	p_data: Dictionary
+) -> void:
+	var state: ActionStateScript = ActionStateScript.new()
+	state.goal_id = int(p_data.get("goal_id", BehaviorTypesScript.GoalId.NONE))
+	state.action_id = int(p_data.get("action_id", BehaviorTypesScript.ActionId.IDLE))
+	state.goal_score = clampf(float(p_data.get("goal_score", 0.0)), 0.0, 1.0)
+	state.goal_elapsed = maxf(float(p_data.get("goal_elapsed", 0.0)), 0.0)
+	state.action_elapsed = maxf(float(p_data.get("action_elapsed", 0.0)), 0.0)
+	state.goal_commit_remaining = maxf(
+		float(p_data.get("goal_commit_remaining", 0.0)),
+		0.0
+	)
+	state.action_commit_remaining = maxf(
+		float(p_data.get("action_commit_remaining", 0.0)),
+		0.0
+	)
+	state.transition_count = maxi(_variant_int(p_data.get("transition_count", 0), 0), 0)
+	state.last_selection_reason_id = int(
+		p_data.get("last_selection_reason_id", BehaviorTypesScript.SelectionReasonId.NONE)
+	)
+	state.last_transition_reason_id = int(
+		p_data.get("last_transition_reason_id", BehaviorTypesScript.TransitionReasonId.NONE)
+	)
+	state.last_event_id = int(
+		p_data.get("last_event_id", BehaviorTypesScript.ActionEventId.NONE)
+	)
+	p_creature.behavior_state = state
+	p_creature.current_goal = state.goal_id
+	p_creature.current_action = state.action_id
+	p_creature.behavior_reevaluation_remaining = clampf(
+		float(p_data.get("reevaluation_remaining", 0.0)),
+		0.0,
+		6.0
+	)
+	p_creature.behavior_reevaluation_count = maxi(
+		_variant_int(p_data.get("reevaluation_count", 0), 0),
+		0
+	)
+	p_creature.behavior_target_available = bool(p_data.get("target_available", false))
+	p_creature.behavior_target_goal = int(
+		p_data.get("target_goal_id", BehaviorTypesScript.GoalId.NONE)
+	)
+	var target_position: Array = p_data.get("target_position", [0.0, 0.0])
+	p_creature.behavior_target_position = (
+		Vector2(float(target_position[0]), float(target_position[1]))
+		if p_creature.behavior_target_available and target_position.size() == 2
+		else Vector2(-INF, -INF)
+	)
+	p_creature.behavior_target_creature_id = _variant_int(
+		p_data.get("target_creature_id", -1),
+		-1
+	)
+	p_creature.behavior_target_is_memory = bool(
+		p_data.get("target_is_memory", false)
+	)
+	p_creature.behavior_target_memory_id = maxi(
+		_variant_int(p_data.get("target_memory_id", 0), 0),
+		0
+	)
+	p_creature.behavior_target_source = StringName(
+		str(p_data.get("target_source", "none"))
+	)
 
 static func _capture_float_array(p_values: Variant) -> Array:
 	var result: Array = []

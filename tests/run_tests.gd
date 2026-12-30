@@ -89,8 +89,20 @@ func _test_creatures() -> void:
 	for creature in creatures.creatures:
 		_check(world.in_bounds(floori(creature.position.x), floori(creature.position.y)), "creatures stay in map bounds")
 
-	world.set_water_at(2, 2, 100.0)
-	var hydration_creature: CreatureStateScript = creatures.spawn_creature(Vector2(2.5, 2.5), 1, null)
+	world.set_water_at(6, 6, 100.0)
+	creatures.invalidate_navigation_index()
+	var water_access: Vector2i = (
+		creatures
+		.get_navigation_fields()
+		.get_navigation_grid()
+		.find_water_access_cell(Vector2i(6, 6), 0.0)
+	)
+	_check(water_access != Vector2i(-1, -1), "hydration setup finds a walkable water access")
+	var hydration_creature: CreatureStateScript = creatures.spawn_creature(
+		Vector2(float(water_access.x) + 0.5, float(water_access.y) + 0.5),
+		1,
+		null
+	)
 	hydration_creature.thirst = 50.0
 	creatures.step(world, 1.0)
 	_check(hydration_creature.thirst < 50.0, "water reduces creature thirst")

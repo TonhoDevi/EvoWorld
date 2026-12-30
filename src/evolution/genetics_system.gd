@@ -2,6 +2,10 @@ class_name GeneticsSystem
 extends RefCounted
 
 const GenomeScript = preload("res://src/evolution/genome.gd")
+const PhenotypeScript = preload("res://src/evolution/phenotype/phenotype.gd")
+
+const _PHENOTYPE_CROSSOVER_SALT: int = 0x6D2B79F5
+const _SWIMMING_CROSSOVER_SALT: int = 0x73C5A1E9
 
 var mutation_rate: float = 0.10
 var mutation_strength: float = 0.20
@@ -68,6 +72,21 @@ func cross(a: GenomeScript, b: GenomeScript, p_mutate: bool = true) -> GenomeScr
 	child_genome.lifespan = lerpf(a.lifespan, b.lifespan, _rng.randf())
 	child_genome.disease_resistance = lerpf(a.disease_resistance, b.disease_resistance, _rng.randf())
 	child_genome.rest_efficiency = lerpf(a.rest_efficiency, b.rest_efficiency, _rng.randf())
+
+	var swimming_rng: RandomNumberGenerator = PhenotypeScript.fork_rng(
+		_rng,
+		_SWIMMING_CROSSOVER_SALT
+	)
+	child_genome.swimming_capacity = lerpf(
+		a.get_swimming_capacity(),
+		b.get_swimming_capacity(),
+		swimming_rng.randf()
+	)
+	child_genome.phenotype = PhenotypeScript.crossover(
+		a.get_phenotype(),
+		b.get_phenotype(),
+		PhenotypeScript.fork_rng(_rng, _PHENOTYPE_CROSSOVER_SALT)
+	)
 
 	if p_mutate:
 		child_genome.mutate(_rng, mutation_rate, mutation_strength)

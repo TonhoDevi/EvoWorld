@@ -2,7 +2,7 @@
 
 ## Visual direction
 
-The runtime presentation is an original PS1-inspired, low-poly isometric world. It prioritizes
+The runtime presentation is an original PS2-era, low-poly isometric world. It prioritizes
 readable silhouettes and a restrained natural palette over photorealism. The active target
 remains Godot Compatibility (`gl_compatibility` / OpenGL3); no rendering feature depends on
 Forward+, Mobile-only effects, external models, or third-party textures.
@@ -46,14 +46,15 @@ the playable integration is `main.tscn`.
 The terrain is generated as one continuous faceted surface. Grid corners receive:
 
 - a deterministic horizontal offset of up to `0.18` grid units;
-- bilinearly sampled world height plus low-frequency seeded macro relief;
+- bilinearly sampled `WorldGrid.height_field` with one global vertical scale;
 - shared smooth corner normals instead of one flat normal per grid triangle;
 - a color mixed from the terrain cells around the corner;
 - a vertex-alpha water mask.
 
 Shared corner data and smooth normals remove the checkerboard edges visible in the original
-build. The seeded height contribution gives forest, grass and dryland distinct rolling relief
-without changing simulation terrain or introducing per-cell Nodes. Land-water color transitions
+build. The terrain generator now creates the authoritative macro relief before biome
+classification, so forest, grass and dryland retain rolling relief without a second
+visual-only height source or per-cell Nodes. Land-water color transitions
 are interpolated over the low-poly facets instead of changing abruptly per cell. A short mesh
 skirt adds thickness to the island without another draw node.
 
@@ -81,8 +82,8 @@ cube.
 
 `src/shaders/creature.gdshader` uses `UV2.y` as a compact part tag for fur, head, muzzle,
 features, legs and shadow. Genome/sex tint, size variation, movement and facing remain
-deterministic for a fixed seed. The model remains static within each visual update to keep the
-silhouette stable at native camera distance.
+deterministic for a fixed seed. The logical position remains fixed-step; renderer-owned
+state interpolates it, turns by the shortest yaw path and adds LOD-scaled bob/stride.
 
 ## Habitat and food
 
@@ -124,7 +125,11 @@ shadow passes or disabling MultiMesh instancing.
 
 The rendering update cadence remains:
 
-- creatures: 10 Hz;
+- creature target observation: 10 Hz;
+- LOD0 visual movement: 60 Hz near the camera; 45 Hz when 500+ creatures are
+  simulated;
+- LOD1: 24 Hz at medium distance and 18 Hz in global orthographic view;
+- LOD2: 18 Hz at global distance;
 - resources/habitat: 1 Hz;
 - terrain: rebuild only after terrain edits;
 - simulation: independent fixed-step clock.
@@ -141,6 +146,11 @@ per-creature Nodes are created.
 The 60 FPS budget is 16.67 ms. Performance must be judged with the same population, seed,
 OpenGL3 driver, viewport, controls and machine. Movie Maker PNG/encoding time must not be used
 as a frame-time result.
+
+At 500+ living creatures, the redundant bottom metrics panel is hidden and the
+essential population/run state remains in the top bar. Inspector and Neural Lab
+panels appear only when a creature is selected. The Neural Lab subtree itself is
+instantiated on demand, rather than retaining a hidden full UI tree in normal play.
 
 ## Visual evidence
 
@@ -161,6 +171,25 @@ All shaders are original and spatial:
 - `creature.gdshader`: model-part colors and subtle visual bob.
 
 They use no sampler, alpha pipeline, screen texture, depth texture, discard or external asset.
+
+## Creature LOD and visibility
+
+Creature rendering uses three instanced surfaces:
+
+- LOD0: 139 triangles, for the selected creature and close camera;
+- LOD1: 53 triangles, for medium-distance readable silhouettes;
+- LOD2: 19 triangles, for global view and distant groups.
+
+All three levels share the phenotype material and per-instance custom data.
+The close-up keeps volume, ears, horns, four legs, tail and eyes; the far mesh
+keeps body, head, legs and tail so the animal remains identifiable. The
+renderer's membership pass projects each creature against the active camera
+and keeps a 16 px culling margin to reduce edge popping. Selection always forces
+LOD0 and bypasses visibility culling without changing simulation state.
+
+`World3D.get_render_profile()` reports total, visible, culled, submitted,
+LOD0/1/2, estimated triangles, camera zoom and viewport. The simulation still
+steps every living creature; only visual submission is view-limited.
 
 ## Validation
 

@@ -31,6 +31,20 @@ aleatorio ou um modelo sem rede neural.
 
 O runner e separado da renderizacao e pode ser executado em modo headless.
 
+## Variáveis de navegação disponíveis para ensaio
+
+O checkpoint atual adiciona, sem alterar o esquema experimental pareado:
+
+- `swimming_capacity` herdável e mutável;
+- profundidade normalizada e custo de água rasa/profunda;
+- flow fields compartilhados para água, alimento e abrigo;
+- contagem de repaths causados por stuck;
+- revisões separadas de terreno, água e alimento.
+
+Essas variáveis permitem desenhar ensaios futuros por seed, mas não devem ser
+tratadas como prova de adaptação. Uma criatura com aptidão maior pode morrer por
+energia, fome, calor, idade ou reprodução antes que essa capacidade gere vantagem.
+
 ## Executar
 
 Com Godot 4.8 instalado:

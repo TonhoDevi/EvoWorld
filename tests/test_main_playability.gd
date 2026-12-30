@@ -37,6 +37,64 @@ func _run() -> void:
 	core.advance_microsteps(SimulationCoreScript.CREATURE_BATCH_COUNT)
 	_check(int(core.step_count) == before + 1, "six microsteps complete one simulation step")
 
+	var selected: Variant = core.creatures.creatures[0]
+	_main.set("selected_creature_id", int(selected.id))
+	_check(
+		bool(_main.call("open_neural_lab_for_selected")),
+		"selected creature opens the Neural Lab"
+	)
+	await process_frame
+	_check(
+		_main.get("hud").call("is_neural_lab_open"),
+		"Neural Lab becomes the active modal"
+	)
+	_check(
+		not bool(core.is_running()),
+		"opening Neural Lab pauses the simulation"
+	)
+	var lab = _main.get("hud").find_child(
+		"NeuralLab",
+		true,
+		false
+	)
+	var lab_snapshot: Dictionary = (
+		lab.call("get_snapshot") if lab != null else {}
+	)
+	_check(
+		not (lab_snapshot.get("decision", {}) as Dictionary)[
+			"top_scores"
+		].is_empty(),
+		"live Neural Lab snapshot contains Utility AI scores"
+	)
+	_check(
+		bool(
+			(
+				(lab_snapshot.get("evolution", {}) as Dictionary)[
+					"swim_capacity"
+				] as Dictionary
+			).get("observation_available", false)
+		),
+		"live Neural Lab snapshot exposes inherited swimming capacity"
+	)
+	var lab_step: int = int(core.step_count)
+	_main.call("close_neural_lab")
+	await process_frame
+	_check(
+		bool(core.is_running()) and int(core.step_count) == lab_step,
+		"closing Neural Lab restores the previous running state"
+	)
+	core.set_running(false)
+	_check(
+		bool(_main.call("open_neural_lab_for_selected")),
+		"Neural Lab also opens from a paused game"
+	)
+	_main.call("close_neural_lab")
+	await process_frame
+	_check(
+		not bool(core.is_running()),
+		"closing Neural Lab preserves an originally paused game"
+	)
+
 	print("Main playability: %d passed, %d failures" % [_passed, _failures])
 	_main.queue_free()
 	await process_frame

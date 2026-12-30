@@ -11,14 +11,124 @@ enum TerrainType {
 	WATER = FRESH_WATER,
 }
 
+const SOIL_OCEAN: float = 0.50
+const SOIL_BEACH: float = 0.25
+const SOIL_GRASS: float = 0.70
+const SOIL_FOREST: float = 0.85
+const SOIL_DRYLAND: float = 0.20
+const SOIL_FRESH_WATER: float = 0.60
+
+const MIN_HEIGHT: float = -1.0
+const MAX_HEIGHT: float = 1.0
+const SEA_LEVEL: float = 0.0
+const DEFAULT_RELIEF_SCALE: float = 1.0
+const LOW_RELIEF_SCALE: float = 0.65
+const HIGH_RELIEF_SCALE: float = 1.35
+const MIN_RELIEF_SCALE: float = 0.35
+const MAX_RELIEF_SCALE: float = 1.75
+const OCEAN_SURFACE_HEIGHT: float = -0.07
+const OCEAN_DEPTH_HEIGHT: float = 0.42
+const BEACH_MIN_HEIGHT: float = -0.055
+const BEACH_RELIEF_HEIGHT: float = 0.07
+const LAND_BASE_HEIGHT: float = 0.025
+const LAND_CORE_HEIGHT: float = 0.11
+const LAND_MACRO_AMPLITUDE: float = 0.34
+const LAND_DETAIL_AMPLITUDE: float = 0.08
+const LAND_HILL_AMPLITUDE: float = 0.34
+const MACRO_NOISE_FREQUENCY: float = 0.055
+const DETAIL_NOISE_FREQUENCY: float = 0.17
+const HILL_RADIUS_FACTOR: float = 0.30
+const FRESH_WATER_BASIN_HEIGHT_MAX: float = 0.075
+const FRESH_WATER_BASIN_SLOPE_MAX: float = 0.18
+
 var width: int = 48
 var height: int = 48
 var _rng: SeededRandom = SeededRandom.new()
 
-func generate(p_width: int, p_height: int, p_seed: int, p_preset: String) -> Dictionary:
+static func derive_soil(p_terrain_type: int) -> float:
+	match p_terrain_type:
+		TerrainType.BEACH:
+			return SOIL_BEACH
+		TerrainType.GRASS:
+			return SOIL_GRASS
+		TerrainType.FOREST:
+			return SOIL_FOREST
+		TerrainType.DRYLAND:
+			return SOIL_DRYLAND
+		TerrainType.FRESH_WATER:
+			return SOIL_FRESH_WATER
+		_:
+			return SOIL_OCEAN
+
+static func derive_slope(
+	p_height_field: PackedFloat32Array,
+	p_width: int,
+	p_height: int,
+	p_x: int,
+	p_y: int
+) -> float:
+	if (
+		p_width <= 0
+		or p_height <= 0
+		or p_x < 0
+		or p_x >= p_width
+		or p_y < 0
+		or p_y >= p_height
+		or p_height_field.size() != p_width * p_height
+	):
+		return 0.0
+
+	var index: int = p_y * p_width + p_x
+	var center_height: float = p_height_field[index]
+	if not is_finite(center_height):
+		return 0.0
+
+	var maximum_delta: float = 0.0
+	if p_x > 0:
+		var left_height: float = p_height_field[index - 1]
+		if is_finite(left_height):
+			maximum_delta = maxf(
+				maximum_delta,
+				absf(left_height - center_height)
+			)
+	if p_x + 1 < p_width:
+		var right_height: float = p_height_field[index + 1]
+		if is_finite(right_height):
+			maximum_delta = maxf(
+				maximum_delta,
+				absf(right_height - center_height)
+			)
+	if p_y > 0:
+		var top_height: float = p_height_field[index - p_width]
+		if is_finite(top_height):
+			maximum_delta = maxf(
+				maximum_delta,
+				absf(top_height - center_height)
+			)
+	if p_y + 1 < p_height:
+		var bottom_height: float = p_height_field[index + p_width]
+		if is_finite(bottom_height):
+			maximum_delta = maxf(
+				maximum_delta,
+				absf(bottom_height - center_height)
+			)
+	return maximum_delta
+
+func generate(
+	p_width: int,
+	p_height: int,
+	p_seed: int,
+	p_preset: String,
+	p_relief_scale: float = DEFAULT_RELIEF_SCALE
+) -> Dictionary:
 	width = maxi(p_width, 1)
 	height = maxi(p_height, 1)
 
+	var relief_scale: float = (
+		clampf(p_relief_scale, MIN_RELIEF_SCALE, MAX_RELIEF_SCALE)
+		if is_finite(p_relief_scale)
+		else DEFAULT_RELIEF_SCALE
+	)
 	var size: int = width * height
 	var terrain: PackedByteArray = PackedByteArray()
 	var water: PackedFloat32Array = PackedFloat32Array()
@@ -47,6 +157,12 @@ func generate(p_width: int, p_height: int, p_seed: int, p_preset: String) -> Dic
 
 	var ocean_margin: int = clampi(mini(width, height) / 10, 2, 4)
 	var field_seed: int = p_seed ^ 0x5DEECE66
+	_seed_macro_height_field(
+		height_field,
+		p_seed,
+		ocean_margin,
+		relief_scale
+	)
 
 	for y in range(height):
 		for x in range(width):
@@ -56,7 +172,6 @@ func generate(p_width: int, p_height: int, p_seed: int, p_preset: String) -> Dic
 				mini(width - 1 - x, height - 1 - y)
 			)
 
-			var normalized_x: float = float(x) / float(maxi(width - 1, 1))
 			var normalized_y: float = float(y) / float(maxi(height - 1, 1))
 			var moisture: float = _fbm(
 				float(x) * 0.075,
@@ -76,25 +191,25 @@ func generate(p_width: int, p_height: int, p_seed: int, p_preset: String) -> Dic
 				temperature_variation
 			)
 
-			if edge_distance < ocean_margin:
-				terrain[index] = TerrainType.OCEAN
-			elif edge_distance < ocean_margin + 2:
-				terrain[index] = TerrainType.BEACH
-			else:
-				var dry_threshold: float = 0.38 if p_preset == "desert" else 0.30
-				var forest_threshold: float = 0.50 if p_preset == "desert" else 0.58
-				if moisture < dry_threshold:
-					terrain[index] = TerrainType.DRYLAND
-				elif moisture > forest_threshold:
-					terrain[index] = TerrainType.FOREST
-				else:
-					terrain[index] = TerrainType.GRASS
+			terrain[index] = _classify_base_terrain(
+				edge_distance,
+				ocean_margin,
+				height_field[index],
+				derive_slope(height_field, width, height, x, y),
+				moisture,
+				p_preset
+			)
 
 	_paint_forest_regions(terrain, p_seed, p_preset)
 	_paint_dryland_regions(terrain, p_seed, p_preset)
-	_paint_freshwater_regions(terrain, water, p_seed, p_preset)
+	_paint_freshwater_regions(
+		terrain,
+		water,
+		height_field,
+		p_seed,
+		p_preset
+	)
 	_ensure_biome_presence(terrain)
-	_seed_height_field(terrain, height_field, p_seed)
 	_seed_resources(terrain, capacity, food, p_seed, p_preset)
 
 	return {
@@ -106,7 +221,35 @@ func generate(p_width: int, p_height: int, p_seed: int, p_preset: String) -> Dic
 		"moisture": moisture_field,
 		"temperature": temperature_field,
 		"ocean_margin": ocean_margin,
+		"relief_scale": relief_scale,
 	}
+
+func _classify_base_terrain(
+	p_edge_distance: int,
+	p_ocean_margin: int,
+	p_altitude: float,
+	p_slope: float,
+	p_moisture: float,
+	p_preset: String
+) -> int:
+	if p_edge_distance < p_ocean_margin:
+		return TerrainType.OCEAN
+	if p_edge_distance < p_ocean_margin + 2:
+		return TerrainType.BEACH
+
+	var altitude: float = _finite_or(p_altitude, SEA_LEVEL)
+	var slope_value: float = maxf(_finite_or(p_slope, 0.0), 0.0)
+	var dry_threshold: float = 0.38 if p_preset == "desert" else 0.30
+	var forest_threshold: float = 0.50 if p_preset == "desert" else 0.58
+	var elevation_bias: float = clampf((altitude - 0.12) * 0.15, -0.03, 0.05)
+	dry_threshold += elevation_bias
+	forest_threshold += maxf(elevation_bias, 0.0)
+	forest_threshold += clampf(slope_value * 0.08, 0.0, 0.025)
+	if p_moisture < dry_threshold:
+		return TerrainType.DRYLAND
+	if p_moisture > forest_threshold:
+		return TerrainType.FOREST
+	return TerrainType.GRASS
 
 func _paint_forest_regions(p_terrain: PackedByteArray, p_seed: int, p_preset: String) -> void:
 	_rng = SeededRandom.new(p_seed ^ 0x27D4EB2D)
@@ -182,13 +325,38 @@ func _paint_dryland_regions(p_terrain: PackedByteArray, p_seed: int, p_preset: S
 							p_terrain[fallback_index] = TerrainType.DRYLAND
 				return
 
-func _paint_freshwater_regions(p_terrain: PackedByteArray, p_water: PackedFloat32Array, p_seed: int, p_preset: String) -> void:
+func _paint_freshwater_regions(
+	p_terrain: PackedByteArray,
+	p_water: PackedFloat32Array,
+	p_height_field: PackedFloat32Array,
+	p_seed: int,
+	p_preset: String
+) -> void:
 	_rng = SeededRandom.new(p_seed ^ 0xD1B54A32)
 	var lake_count: int = 2 if p_preset == "desert" else 3
 	if p_preset == "rainy":
 		lake_count = 4
 
 	var freshwater_painted: bool = false
+	var basin_cells: Array[int] = []
+	for index in range(p_terrain.size()):
+		var terrain_type: int = int(p_terrain[index])
+		var x: int = index % width
+		var y: int = index / width
+		if (
+			terrain_type != TerrainType.OCEAN
+			and terrain_type != TerrainType.BEACH
+			and p_height_field[index] <= FRESH_WATER_BASIN_HEIGHT_MAX
+			and derive_slope(
+				p_height_field,
+				width,
+				height,
+				x,
+				y
+			) <= FRESH_WATER_BASIN_SLOPE_MAX
+		):
+			basin_cells.append(index)
+
 	for lake_index in range(lake_count):
 		var min_x: int = clampi(width / 5, 1, maxi(width - 2, 1))
 		var max_x: int = clampi(width - width / 5, min_x, maxi(width - 2, 1))
@@ -196,6 +364,10 @@ func _paint_freshwater_regions(p_terrain: PackedByteArray, p_water: PackedFloat3
 		var max_y: int = clampi(height - height / 5, min_y, maxi(height - 2, 1))
 		var center_x: int = _rng.randi_range(min_x, max_x)
 		var center_y: int = _rng.randi_range(min_y, max_y)
+		if lake_index == 0 and not basin_cells.is_empty():
+			var basin_index: int = basin_cells[_rng.randi_range(0, basin_cells.size() - 1)]
+			center_x = basin_index % width
+			center_y = basin_index / width
 		var radius: float = _rng.randf_range(
 			maxf(float(mini(width, height)) * 0.055, 2.0),
 			maxf(float(mini(width, height)) * 0.105, 3.8)
@@ -254,28 +426,91 @@ func _paint_fallback_biome(p_terrain: PackedByteArray, p_biome: int) -> void:
 						p_terrain[fallback_index] = p_biome
 			return
 
-func _seed_height_field(p_terrain: PackedByteArray, p_height: PackedFloat32Array, p_seed: int) -> void:
+func _seed_macro_height_field(
+	p_height: PackedFloat32Array,
+	p_seed: int,
+	p_ocean_margin: int,
+	p_relief_scale: float
+) -> void:
+	var minimum_edge_span: float = float(maxi(mini(width, height) / 2 - p_ocean_margin, 1))
+	var hill_center_x: float = float(p_ocean_margin + 2)
+	hill_center_x += _hash2(41, 73, p_seed ^ 0xA53A9D5B) * float(
+		maxi(width - 2 * (p_ocean_margin + 2), 0)
+	)
+	var hill_center_y: float = float(p_ocean_margin + 2)
+	hill_center_y += _hash2(83, 29, p_seed ^ 0xC13FA9A9) * float(
+		maxi(height - 2 * (p_ocean_margin + 2), 0)
+	)
+	var hill_radius: float = maxf(
+		float(mini(width, height)) * HILL_RADIUS_FACTOR,
+		4.0
+	)
+	var field_seed: int = p_seed ^ 0x4D2C8B71
+
 	for y in range(height):
 		for x in range(width):
 			var index: int = y * width + x
-			var micro_height: float = _value_noise(
-				float(x) * 0.19 + 13.0,
-				float(y) * 0.19 + 29.0,
-				p_seed ^ 0xA4093822
-			) - 0.5
-			match p_terrain[index]:
-				TerrainType.OCEAN:
-					p_height[index] = -0.52 + micro_height * 0.035
-				TerrainType.BEACH:
-					p_height[index] = 0.02 + micro_height * 0.055
-				TerrainType.FRESH_WATER:
-					p_height[index] = -0.06 + micro_height * 0.025
-				TerrainType.FOREST:
-					p_height[index] = 0.24 + micro_height * 0.16
-				TerrainType.DRYLAND:
-					p_height[index] = 0.13 + micro_height * 0.14
-				TerrainType.GRASS:
-					p_height[index] = 0.18 + micro_height * 0.15
+			var edge_distance: int = mini(
+				mini(x, y),
+				mini(width - 1 - x, height - 1 - y)
+			)
+			var macro_noise: float = _fbm(
+				float(x) * MACRO_NOISE_FREQUENCY + 11.7,
+				float(y) * MACRO_NOISE_FREQUENCY - 23.1,
+				field_seed
+			)
+			var detail_noise: float = _fbm(
+				float(x) * DETAIL_NOISE_FREQUENCY - 37.0,
+				float(y) * DETAIL_NOISE_FREQUENCY + 19.0,
+				field_seed ^ 0x7F4A7C15
+			)
+			var altitude: float = SEA_LEVEL
+
+			if edge_distance < p_ocean_margin:
+				var ocean_depth: float = float(p_ocean_margin - edge_distance) / float(
+					maxi(p_ocean_margin, 1)
+				)
+				altitude = (
+					OCEAN_SURFACE_HEIGHT
+					- ocean_depth * OCEAN_DEPTH_HEIGHT
+					+ (detail_noise - 0.5) * 0.025 * p_relief_scale
+				)
+			elif edge_distance < p_ocean_margin + 2:
+				var beach_progress: float = float(
+					edge_distance - p_ocean_margin + 1
+				) / 2.0
+				altitude = (
+					BEACH_MIN_HEIGHT
+					+ beach_progress * BEACH_RELIEF_HEIGHT
+					+ (detail_noise - 0.5) * 0.025 * p_relief_scale
+				)
+			else:
+				var inland_distance: float = float(
+					edge_distance - p_ocean_margin - 1
+				) / minimum_edge_span
+				var island_shape: float = _smooth_unit(
+					clampf(inland_distance, 0.0, 1.0)
+				)
+				var hill_distance: float = Vector2(
+					float(x) - hill_center_x,
+					float(y) - hill_center_y
+				).length()
+				var hill_factor: float = clampf(
+					1.0 - hill_distance / hill_radius,
+					0.0,
+					1.0
+				)
+				hill_factor *= hill_factor
+				altitude = LAND_BASE_HEIGHT + p_relief_scale * (
+					island_shape * (
+						LAND_CORE_HEIGHT
+						+ (macro_noise - 0.5) * LAND_MACRO_AMPLITUDE
+						+ (detail_noise - 0.5) * LAND_DETAIL_AMPLITUDE
+					)
+					+ hill_factor * LAND_HILL_AMPLITUDE
+				)
+
+			p_height[index] = clampf(altitude, MIN_HEIGHT, MAX_HEIGHT)
 
 func _seed_resources(p_terrain: PackedByteArray, p_capacity: PackedFloat32Array, p_food: PackedFloat32Array, p_seed: int, p_preset: String) -> void:
 	_rng = SeededRandom.new(p_seed ^ 0x94D049BB)
@@ -347,6 +582,13 @@ func _hash2(p_x: int, p_y: int, p_seed: int) -> float:
 	hash_value = (hash_value * 1274126177 + 0x5F356495) & 0x7FFFFFFF
 	hash_value = (hash_value ^ (hash_value >> 16)) & 0x7FFFFFFF
 	return float(hash_value) / 2147483647.0
+
+func _smooth_unit(p_value: float) -> float:
+	var value: float = clampf(p_value, 0.0, 1.0)
+	return value * value * (3.0 - 2.0 * value)
+
+func _finite_or(p_value: float, p_fallback: float) -> float:
+	return p_value if is_finite(p_value) else p_fallback
 
 func _in_bounds(p_x: int, p_y: int) -> bool:
 	return p_x >= 0 and p_x < width and p_y >= 0 and p_y < height

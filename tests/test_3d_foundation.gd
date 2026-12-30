@@ -9,6 +9,7 @@ const TerrainChunkScript = preload("res://src/world3d/terrain_chunk.gd")
 const WorldTerrain3DScript = preload("res://src/world3d/world_terrain_3d.gd")
 const SimulationCoreScript = preload("res://src/core/simulation_core.gd")
 const SaveSystemScript = preload("res://src/save/save_system.gd")
+const BehaviorTypesScript = preload("res://src/creatures/behavior/behavior_types.gd")
 
 var _failures: int = 0
 var _passed: int = 0
@@ -59,6 +60,38 @@ func _test_world_3d_scene() -> void:
 
 	var terrain: MeshInstance3D = world_3d.find_child("ContinuousEcologicalGrid", true, false) as MeshInstance3D
 	_check(terrain != null, "3D world creates a terrain mesh")
+	var terrain_position: Vector2 = Vector2(12.25, 8.75)
+	world.height_field[world.index_at(12, 8)] = 0.31
+	world.recompute_biome_fields()
+	var rendered_height: float = float(
+		world_3d.call("_height_at_grid_position", terrain_position)
+	)
+	_check(
+		is_equal_approx(
+			rendered_height,
+			(
+				world.get_height_at_position(terrain_position)
+				* World3DScript.TERRAIN_VISUAL_HEIGHT_SCALE
+			)
+		),
+		"renderer height is a projection of the authoritative world field only"
+	)
+	var rendered_before_type_change: float = rendered_height
+	world.terrain[world.index_at(12, 8)] = (
+		WorldGridScript.TerrainType.FOREST
+	)
+	_check(
+		is_equal_approx(
+			float(
+				world_3d.call(
+					"_height_at_grid_position",
+					terrain_position
+				)
+			),
+			rendered_before_type_change
+		),
+		"terrain type no longer injects hidden visual elevation"
+	)
 	_check(
 		world_3d.find_child("CreatureInstances", true, false) is MultiMeshInstance3D,
 		"3D world creates creature instancing"
@@ -258,6 +291,17 @@ func _test_main_controls_and_selection() -> void:
 			int(main_scene.get("selected_creature_id")) == int(creature.id),
 			"selection input uses camera ray to pick creature"
 		)
+		creature.current_goal = BehaviorTypesScript.GoalId.SEEK_WATER
+		creature.current_action = BehaviorTypesScript.ActionId.TRAVEL
+		main_scene.call("_refresh_hud", true)
+		var inspector_text: String = str(
+			hud.find_child("InspectorLabel", true, false).text
+		)
+		_check(
+			inspector_text.contains("Goal seek_water")
+			and inspector_text.contains("Action travel"),
+			"selected creature inspector exposes current goal and action"
+		)
 
 		var escape: InputEventKey = InputEventKey.new()
 		escape.keycode = KEY_ESCAPE
@@ -337,6 +381,50 @@ func _test_main_controls_and_selection() -> void:
 			"water tool changes clicked terrain"
 		)
 
+	var terraform_grid: Vector2i = _find_terraform_grid(core)
+	_check(
+		terraform_grid != Vector2i(-1, -1),
+		"terraform tool has an ocean-free 3x3 brush area"
+	)
+	if terraform_grid != Vector2i(-1, -1):
+		var terraform_index: int = core.world.index_at(
+			terraform_grid.x,
+			terraform_grid.y
+		)
+		var height_before: float = core.world.height_field[terraform_index]
+		main_scene.call("_on_tool_changed", "Raise")
+		main_scene.call(
+			"_unhandled_input",
+			_mouse_click(
+				camera,
+				Vector3(
+					(float(terraform_grid.x) + 0.5) * 2.0,
+					0.0,
+					(float(terraform_grid.y) + 0.5) * 2.0
+				)
+			)
+		)
+		_check(
+			core.world.height_field[terraform_index] > height_before,
+			"raise tool changes the authoritative clicked height"
+		)
+		_check(
+			core.creatures.get_navigation_fields().is_invalidated(),
+			"terraform invalidates navigation for the next safe path query"
+		)
+
+	var god_audit: Dictionary = main_scene.call("get_god_mode_audit_payload")
+	var god_entries: Array = god_audit.get("entries", [])
+	_check(
+		god_entries.size() == 3,
+		"food, water and terraform tools use the God command executor"
+	)
+	_check(
+		god_entries.size() == 3
+		and str(god_entries[2].get("result", {}).get("status", "")) == "applied",
+		"last world tool records an applied command result"
+	)
+
 	var save_system: SaveSystemScript = SaveSystemScript.new(
 		"user://evoworld_3d_foundation_save_test"
 	)
@@ -387,6 +475,25 @@ func _find_tool_grid(
 				if p_core.world.get_capacity(index) <= p_core.world.get_food(index) + 0.1:
 					continue
 			return Vector2i(x, y)
+	return Vector2i(-1, -1)
+
+func _find_terraform_grid(
+	p_core: SimulationCoreScript
+) -> Vector2i:
+	for y in range(2, p_core.world.height - 2):
+		for x in range(2, p_core.world.width - 2):
+			var valid: bool = true
+			for brush_y in range(y - 1, y + 2):
+				for brush_x in range(x - 1, x + 2):
+					if p_core.world.is_ocean_at_position(
+						Vector2(
+							float(brush_x) + 0.5,
+							float(brush_y) + 0.5
+						)
+					):
+						valid = false
+			if valid:
+				return Vector2i(x, y)
 	return Vector2i(-1, -1)
 
 

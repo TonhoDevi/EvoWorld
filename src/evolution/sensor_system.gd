@@ -3,9 +3,11 @@ extends RefCounted
 
 const CreatureStateScript = preload("res://src/creatures/creature_state.gd")
 const WorldGridScript = preload("res://src/world/world_grid.gd")
+const NavigationGridScript = preload("res://src/navigation/navigation_grid.gd")
 const RESOURCE_BUCKET_SIZE: float = 4.0
 const RESOURCE_CACHE_RADIUS: float = 20.0
 const RESOURCE_REFRESH_INTERVAL_STEPS: int = 10
+const CACHE_STATE_SCHEMA: int = 2
 
 var _world_width: int = 0
 var _world_height: int = 0
@@ -28,10 +30,15 @@ var _refresh_calls: int = 0
 var _unchanged_refreshes: int = 0
 var _deferred_refreshes: int = 0
 var _rebuild_count: int = 0
+var _navigation_grid: NavigationGridScript = null
 
 func invalidate() -> void:
 	_cached_revision = -1
 	_refresh_step_count = RESOURCE_REFRESH_INTERVAL_STEPS
+
+func set_navigation_grid(p_navigation_grid: NavigationGridScript) -> void:
+	_navigation_grid = p_navigation_grid
+	invalidate()
 
 func is_invalidated() -> bool:
 	return _cached_revision < 0
@@ -46,6 +53,72 @@ func get_cache_profile() -> Dictionary:
 		"water_targets": _water_by_bucket.size(),
 		"shelter_targets": _shelter_by_bucket.size(),
 	}
+
+func capture_state() -> Dictionary:
+	return {
+		"schema": CACHE_STATE_SCHEMA,
+		"ready": _cached_world != null and _cached_revision >= 0,
+		"revision_lag": (
+			maxi(_cached_world.resource_revision - _cached_revision, 0)
+			if _cached_world != null and _cached_revision >= 0
+			else 0
+		),
+		"world_width": _world_width,
+		"world_height": _world_height,
+		"refresh_step_count": _refresh_step_count,
+		"refresh_calls": _refresh_calls,
+		"unchanged_refreshes": _unchanged_refreshes,
+		"deferred_refreshes": _deferred_refreshes,
+		"rebuild_count": _rebuild_count,
+		"food_targets": _capture_targets(_food_by_bucket),
+		"water_targets": _capture_targets(_water_by_bucket),
+		"shelter_targets": _capture_targets(_shelter_by_bucket),
+	}
+
+func restore_state(p_world: WorldGridScript, p_data: Dictionary) -> bool:
+	if p_world == null or p_data.is_empty():
+		invalidate()
+		return false
+	if int(p_data.get("schema", 0)) < CACHE_STATE_SCHEMA:
+		invalidate()
+		return true
+
+	_ensure_resource_buckets(p_world)
+	if not bool(p_data.get("ready", false)):
+		_cached_world = null
+		_cached_revision = -1
+		_refresh_step_count = int(p_data.get("refresh_step_count", 0))
+		_restore_cache_profile_counters(p_data)
+		_food_by_bucket.fill(Vector2(-INF, -INF))
+		_water_by_bucket.fill(Vector2(-INF, -INF))
+		_shelter_by_bucket.fill(Vector2(-INF, -INF))
+		return true
+
+	var food_targets: Array = p_data.get("food_targets", [])
+	var water_targets: Array = p_data.get("water_targets", [])
+	var shelter_targets: Array = p_data.get("shelter_targets", [])
+	if (
+		food_targets.size() != _bucket_count
+		or water_targets.size() != _bucket_count
+		or shelter_targets.size() != _bucket_count
+	):
+		invalidate()
+		return false
+
+	_food_by_bucket = _restore_targets(_food_by_bucket, food_targets)
+	_water_by_bucket = _restore_targets(_water_by_bucket, water_targets)
+	_shelter_by_bucket = _restore_targets(_shelter_by_bucket, shelter_targets)
+	_cached_world = p_world
+	_cached_revision = maxi(
+		p_world.resource_revision - maxi(
+			int(p_data.get("revision_lag", 0)),
+			0
+		),
+		0
+	)
+	_refresh_step_count = int(p_data.get("refresh_step_count", 0))
+	_restore_cache_profile_counters(p_data)
+	return true
 
 func is_ready_for_world(p_world: WorldGridScript) -> bool:
 	return (
@@ -97,10 +170,22 @@ func refresh(p_world: WorldGridScript) -> void:
 			var bucket_index: int = _get_bucket_index(candidate)
 
 			if terrain_type == WorldGridScript.TerrainType.FRESH_WATER:
+				if (
+					_navigation_grid == null
+					or _navigation_grid.is_drinkable_access(x, y, 0.0)
+				):
+					var water_bucket: PackedVector2Array = _water_buckets[bucket_index]
+					water_bucket.append(candidate)
+					_water_buckets[bucket_index] = water_bucket
+				continue
+
+			if (
+				_navigation_grid != null
+				and _navigation_grid.is_drinkable_access(x, y, 0.0)
+			):
 				var water_bucket: PackedVector2Array = _water_buckets[bucket_index]
 				water_bucket.append(candidate)
 				_water_buckets[bucket_index] = water_bucket
-				continue
 
 			if p_world.get_food(index) > 0.3:
 				var food_bucket: PackedVector2Array = _food_buckets[bucket_index]
@@ -318,3 +403,36 @@ func _get_bucket_center(p_bucket_index: int) -> Vector2:
 		(float(bucket_x) + 0.5) * RESOURCE_BUCKET_SIZE,
 		(float(bucket_y) + 0.5) * RESOURCE_BUCKET_SIZE
 	)
+
+func _capture_targets(p_targets: PackedVector2Array) -> Array:
+	var result: Array = []
+	for target: Vector2 in p_targets:
+		if target == Vector2(-INF, -INF):
+			result.append([])
+		else:
+			result.append([float(target.x), float(target.y)])
+	return result
+
+func _restore_targets(
+	p_targets: PackedVector2Array,
+	p_data: Array
+) -> PackedVector2Array:
+	var targets: PackedVector2Array = p_targets.duplicate()
+	targets.resize(p_data.size())
+	for i in range(p_data.size()):
+		var raw_target: Variant = p_data[i]
+		if typeof(raw_target) != TYPE_ARRAY:
+			targets[i] = Vector2(-INF, -INF)
+			continue
+		var target: Array = raw_target
+		if target.size() != 2:
+			targets[i] = Vector2(-INF, -INF)
+			continue
+		targets[i] = Vector2(float(target[0]), float(target[1]))
+	return targets
+
+func _restore_cache_profile_counters(p_data: Dictionary) -> void:
+	_refresh_calls = maxi(int(p_data.get("refresh_calls", 0)), 0)
+	_unchanged_refreshes = maxi(int(p_data.get("unchanged_refreshes", 0)), 0)
+	_deferred_refreshes = maxi(int(p_data.get("deferred_refreshes", 0)), 0)
+	_rebuild_count = maxi(int(p_data.get("rebuild_count", 0)), 0)
