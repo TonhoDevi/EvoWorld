@@ -1,0 +1,14 @@
+{
+	"godot": "4.8-stable (official)",
+	"initial_population": 1000,
+	"machine": "local",
+	"memory_static_delta_bytes": 110588,
+	"seed": 4242,
+	"steps": 60,
+	"steps_per_second": 20.3279301694943,
+	"variation_limit": 1.75,
+	"version": 1,
+	"wall_time_ms": 2951.604,
+	"world_height": 48,
+	"world_width": 48
+}

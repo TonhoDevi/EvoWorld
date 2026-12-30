@@ -1,0 +1,152 @@
+# EvoWorld — Asset Manifest
+
+Auditado em 2026-12-29. Este documento registra direitos, procedencia e limites
+tecnicos dos assets. Esta revisao nao altera GDScript nem integra assets no jogo.
+
+## Escopo e objetivo visual
+
+- Plataforma atual: Godot 4.x, com a direcao 3D e o estilo PS1 low-poly fornecida
+  para esta etapa.
+- Meta principal: ate 1.000 criaturas simultaneas, instanciadas e visiveis sob
+  regras configuraveis de carga, nao Node por criatura.
+- Prioridade: assets procedurais ou criados pelo proprietario; packs licenciados
+  somente com termos claros. Nenhuma API paga ou geracao remota foi usada.
+- Nenhum modelo, textura externa ou pack licenciado esta atualmente presente em
+  `assets/`.
+
+## Inventario atual
+
+| Asset | Tipo | Origem/direitos | Licenca/prova | Status |
+|---|---|---|---|---|
+| `assets/fonts/SpaceGrotesk.ttf` | Fonte TTF externa | [Space Grotesk](https://github.com/floriankarsten/space-grotesk), projeto da Space Grotesk Project Authors | SIL OFL 1.1; `licenses/fonts/OFL-SpaceGrotesk.txt`; metadata interna `Version 2.000`; SHA-256 `ACAD6DE1FC93436F5C0F1F4137751EF04F1AEA3063E7036535970FFCFBD79F72` | Aprovado; commit/release exato ainda nao registrado |
+| `assets/fonts/JetBrainsMono.ttf` | Fonte TTF externa | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), JetBrains Mono Project Authors | SIL OFL 1.1; `licenses/fonts/OFL-JetBrainsMono.txt`; metadata interna `Version 2.211`; SHA-256 `48715A42EC242C21E9F02692891E147D022299A52E48D5E413E1A942193FFEDA` | Aprovado; commit/release exato ainda nao registrado |
+| `assets/fonts/*.ttf.import` | Metadados gerados pelo Godot | Derivados dos TTF locais; nao sao conteudo autonomo | Herdam a licenca das fontes originais | Gerado |
+| `icon.svg` | Icone vetorial original | Criado para EvoWorld; direito confirmado pelo proprietario do projeto | Sem dependencia externa; sem licenca third-party | Aprovado como original |
+
+Os arquivos de fonte nao foram modificados. Os imports `.import` nao alteram a
+licenca ou a procedencia do binario de origem.
+
+## Auditoria de fontes externas
+
+| Fonte | Licenca confirmada | Procedencia registrada | Observacao |
+|---|---|---|---|
+| Eigenwesen | MIT | Revisao `8dcd3781f10ddc9909d448523b2d80409ab2f30b`; texto original em `THIRD_PARTY_NOTICES.md` | Fonte de conceito/codigo; nao e asset visual |
+| PETRI | MIT | Revisao corrigida `81470fc8aac5c2a19b9d9983d8dd464822cabc58`; texto original em `THIRD_PARTY_NOTICES.md` | Fonte de conceito/codigo; nao e asset visual |
+| awesome-gamedev-agent-skills | Apache-2.0 | Revisao `07bce98d05ba2a91b191a1e5fc543d9ea53dc6d1`; texto em `licenses/gamedev-skills/` | Ferramenta de desenvolvimento; nao e runtime dependency |
+| Space Grotesk | SIL OFL 1.1 | Repositorio upstream registrado | Licenca presente; release/commit exato do binario pendente |
+| JetBrains Mono | SIL OFL 1.1 | Repositorio upstream registrado | Licenca presente; release/commit exato do binario pendente |
+
+### Lacunas identificadas
+
+1. Nao foi encontrada uma licenca externa faltante para os assets atualmente
+   presentes: os dois arquivos de fonte possuem OFL 1.1 salvo no repositorio e o
+   `icon.svg` foi identificado como original.
+2. O release ou commit exato que produziu cada TTF nao esta registrado. Preserve
+   o binario existente e adicione o identificador upstream antes de uma nova
+   substituicao, para completar a cadeia de procedencia.
+3. O registro anterior de PETRI continha um caractere errado no SHA da revisao.
+   O valor corrigido foi validado contra o arquivo `LICENSE` dessa revisao.
+4. Nenhum modelo 3D, textura raster, sprite, fonte adicional, audio ou pack
+   terceiro precisa de licenca no estado atual. Essa ausencia nao autoriza
+   incorporar esses arquivos no futuro sem registrar fonte e termos.
+
+## Direcao de arte 3D PS1 low-poly
+
+- Silhueta: simples, arredondada e reconhecivel como herbivoro amistoso.
+- Geometria: formas primarias legiveis, facetas leves, sem detalhe anatomico
+  micro-realista.
+- Material: cores planas ou texture atlas pequena; vertex colors sao preferidos
+  antes de mapas PBR separados.
+- Paleta: 16 a 32 cores discriminadas por papel visual; sem gradientes suaves,
+  texturas dithered ou brilhar excessivo.
+- Render: render Compatibility conservador, sem feature de Ray Tracing ou
+  pos-processamento caro.
+- Luz: direcional simples e ambientacao baixa; sem dependencia de mapas de
+  reflexao ou high-dynamic-range textures.
+- Camera: perspectiva 3D ortogonalmente legivel; escala, pivôs e facing devem
+  permanecer consistentes para instancias e LOD.
+- Contornos: nao usar contornos pesados por instancia; distinguir estado por cor,
+  silhueta ou animacao curta.
+- Antialiasing e bordas: verificar aliasing em camera real; filtros de textura
+  nearest no estilo PS1, sem texturas decorativas caras.
+
+## Orcamentos tecnicos para 1.000 criaturas
+
+O orcamento abaixo e um contrato de producao, nao uma promesa de desempenho
+em hardware nao medido. A integracao deve validar o pior caso em headless ou
+captura real antes de aprovar expansao visual.
+
+| Item | Limite recomendado | Criterio de aprovacao |
+|---|---:|---|
+| Criatura LOD0 | <= 450 triangulos | Silhueta completa e legivel em camera de jogo |
+| Criatura LOD1 | <= 180 triangulos | Transicao sem perda da silhueta principal |
+| Criatura LOD2 | <= 60 triangulos | Apenas forma, cor e escala reconheciveis |
+| Criatura skeletal rig | 0 no MVP; <= 24 bones somente se houver necessidade medida | Preferir mesh/pose simples e dados compartilhados |
+| Pior caso 1000 visiveis | <= 450 mil triangulos de criaturas | Mais ambiente e efeitos ficam fora desse teto |
+| Ambiente | <= 50 mil triangulos | Uma familia de chunks/tiles reutilizavel |
+| Textura creature | 128x128 ou 256x256 compartilhada | Uma albedo atlas, nearest filtering, no mipmaps no MVP |
+| Textura ambiente | <= 512x512 por atlas | Cores sRGB, canais PBR nao usados no MVP |
+| Criatura: material | 1 material compartilhado | Vertex colors ou uma albedo; sem normal map |
+| Criatura: draw calls | 1 ou 2 com instancing/MultiMesh | Nenhum MeshInstance por criatura |
+| Shadow de criatura | 1 textura blob 64x64 ou 128x128, compartilhada | Sem shadow map por instancia no MVP |
+| Ambiente: draw calls | <= 4 por chunk comum | Compatibilidade com batching e reuse |
+| Memoria de arte 3D | <= 32 MiB VRAM | Texturas, meshes e dados repetidos; medir por frame |
+| Resposta visual | 1280x720 e 1920x1080 | Sem aliasing que esconda criaturas ou recursos |
+| Formato runtime | `.glb`/`.gltf` 2.0 | Sem dependencias externas embutidas |
+
+### LOD e instanciacao
+
+- LOD0: aproximacao ate 18 unidades de camera.
+- LOD1: 18 a 45 unidades.
+- LOD2: 45 a 80 unidades.
+- Culling: acima de 80 unidades, ou limite configuravel por densidade.
+- Uma unica geometria e uma unica material por especie devem ser reutilizadas
+  por todas as instancias.
+- Pivo: posicao no centro da pegada ou na base dos pes, com escala aplicada em
+  1 unidade Godot = 1 metro.
+- Colisao: colisores simples, preferencialmente esferas ou capsulas;
+  nunca usar o mesh de renderizacao detalhado como colisao.
+- Normalizacao: aplicar escala/rotacao no autor e exportar sem transformacoes
+  negativas, sem vertices internos ou faces acidentais.
+
+### Texturas e formato
+
+- Usar albedo 128x128 ou 256x256, em potencias de dois; extrair bordas/bleed
+  para evitar seams em atlas.
+- Usar `sRGB` apenas para albedo; nao marcar mapas de dados como sRGB.
+- Nao armazenar lighting, sombras ou efeitos de camera dentro da textura.
+- Nao usar normals, roughness ou ambient occlusion no MVP salvo necessidade
+  visual medida.
+- No formato runtime, manter um nome e metadado material por familia; nao
+  embarcar texturas com origem externa sem registrar a licenca.
+
+## Politica de sourcing
+
+- Procedural, original ou pack/licenciado: somente estes caminhos sao aceitos.
+- Modelos gerados por IA nao devem ser aprovados sem uma prova de licenca ou
+  direito de uso compativel com comercializacao e redistribuicao.
+- Nenhum modelo, textura, fonte ou logotipo pode ser copiado de repositorio,
+  buscador ou preview de marketplace sem verificar a pagina/licenca original.
+- Cada novo arquivo deve registrar:
+  1. ID estavel e caminho.
+  2. URL ou registro do pedido da fonte.
+  3. Data de aquisicao.
+  4. Licenca, versao, restricoes e texto salvo.
+  5. Autor e pessoa responsavel pela modificacao.
+  6. Hash SHA-256 e status de aprovacao.
+- Assets pagos devem manter prova de compra fora do repositorio publico quando
+  houver dados pessoais ou conta.
+- Attribution e restricoes devem sobreviver a renames, atlases e conversoes.
+
+## Gate de aprovacao
+
+Antes de marcar um asset como `production-ready`, revisar:
+
+- [ ] silhueta legivel em tamanho de jogo e contra o terreno;
+- [ ] geometria, UV, pivô, normals e transformacoes validadas;
+- [ ] colisores separados do mesh visual;
+- [ ] formato, filtragem, color space e textura verificados no renderer;
+- [ ] procedencia e licenca completas;
+- [ ] asset testado em contexto e em 1000 instancias com a carga prevista;
+- [ ] nenhuma dependencia em API paga, rede ou conteudo ao vivo;
+- [ ] alteracoes desta etapa isoladas de codigo GDScript.

@@ -1,9 +1,9 @@
 # EvoWorld
 
-EvoWorld é um pequeno mundo 2D onde criaturas herbívoras autônomas sobrevivem,
-buscam recursos, reproduzem-se e evoluem por neuroevolução. O projeto usa Godot
-4.x, GDScript tipado e uma separação explícita entre simulação, visualização e
-interface.
+EvoWorld é um laboratório 3D low-poly estilo PS1 onde criaturas herbívoras
+autônomas sobrevivem, buscam recursos, descansam, reproduzem-se e evoluem por
+neuroevolução. O projeto usa Godot 4.8, GDScript tipado e mantém a simulação
+determinística separada da visualização e da interface.
 
 ## Requisitos
 
@@ -32,17 +32,27 @@ Para iniciar diretamente o projeto:
 - Espaço: pausa ou continua a simulação.
 - Teclas `1`, `2` e `3`: 0,25×, 1× e 4×.
 - Botão do meio do mouse: arrasta a câmera.
+- Botão direito e movimento: orbita a câmera.
+- Botão direito sem arrasto: limpa a seleção.
 - Roda do mouse: aproxima ou afasta.
-- Botão `Select`: seleciona uma criatura.
+- `WASD` ou setas: pan da câmera.
+- `R` ou `Home`: reinicia a câmera.
+- Botão `Select`: seleciona e acompanha uma criatura.
 - Botão `Water`: alterna água na célula clicada.
 - Botão `Food`: adiciona alimento na célula clicada.
+- `F5`/`Ctrl+S`: salva o slot 1.
+- `F9`/`Ctrl+L`: carrega o slot 1.
+- Setup: configura seed, população, dimensões e preset.
+
+O HUD bloqueia eventos de mundo sobre painéis opacos, e abrir o setup pausa a
+simulação. Fechar ou cancelar restaura o estado de execução anterior.
 
 ## Testes e validações
 
-Execute o runner headless:
+Execute a validação integrada:
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/run_tests.gd --quit
+& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/test_runner.gd -- --gate-benchmark
 ```
 
 Execute os suites focados:
@@ -59,6 +69,28 @@ Execute um experimento curto:
 & "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/run_experiment.gd --quit
 ```
 
+Execute o benchmark headless reproduzível de população:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tools/run_performance_benchmark.gd --quit
+```
+
+O benchmark usa seed `4242`, mundo `48x48`, preset `temperate` e 120 passos
+fixos de `0,1 s`. O gate versionado usa 1000 criaturas e 60 passos; um gate
+com população ou passos incompatíveis falha com exit code 1. Os valores de
+simulação headless são separados das medições OpenGL3.
+
+Perfil de frame da cena real com 1000 criaturas:
+
+```powershell
+& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --path . --rendering-driver opengl3 --disable-vsync --max-fps 0 --script res://tools/run_frame_profile.gd -- --population 1000 --warmup 60 --frames 300 --budget-ms 16.67
+```
+
+Em 29/12/2026, nesta máquina, três runs OpenGL3 da árvore final registraram
+p95 de 8,367 ms, 8,211 ms e 9,183 ms. A terceira registrou p99 13,381 ms,
+78 draw calls e 1000 criaturas.
+Isso é evidência local, não uma garantia para outro hardware.
+
 Abra o projeto em modo headless:
 
 ```powershell
@@ -67,8 +99,10 @@ Abra o projeto em modo headless:
 
 ## Estrutura
 
-- `src/core`: relógio fixo e núcleo da simulação.
+- `src/core`: relógio fixo, microbatches e núcleo da simulação.
+- `src/3d`: câmera, world e ferramentas 3D.
 - `src/world`: grade, terreno, água e alimento.
+- `src/world3d`: chunks triangulares e shader de terreno.
 - `src/creatures`: estado e ciclo de vida das criaturas.
 - `src/evolution`: sensores, rede neural e genética.
 - `src/metrics`: métricas e experimentos headless.
@@ -82,6 +116,9 @@ Abra o projeto em modo headless:
 - O MVP possui uma espécie herbívora.
 - A neuroevolução não garante comportamento emergente ou melhoria.
 - A aceleração máxima disponível é 4×; não há garantia de um modo 100×.
+- A visualização 3D PS1 usa instancing e LOD; 1000 criaturas simuladas não
+  implicam 1000 rigs individuais.
+- O benchmark headless não mede GPU; o perfil OpenGL3 é o gate visual local.
 - A experimentação inicial serve para validar mecânicas e reprodutibilidade,
   não para demonstrar inteligência geral ou convergência evolutiva.
 

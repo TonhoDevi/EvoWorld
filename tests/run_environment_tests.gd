@@ -5,8 +5,8 @@ const DayCycleScript = preload("res://src/environment/day_cycle.gd")
 
 var _failures: int = 0
 
-func _init() -> void:
-	call_deferred("_run")
+func _initialize() -> void:
+	_run()
 
 func _run() -> void:
 	print("EvoWorld environment test runner")
@@ -14,7 +14,7 @@ func _run() -> void:
 	_test_resource_field()
 	_test_day_cycle()
 	print("Environment tests: %d failures" % _failures)
-	quit(_failures)
+	quit(1 if _failures > 0 else 0)
 
 func _check(condition: bool, name: String) -> void:
 	if condition:
@@ -31,6 +31,10 @@ func _test_seeded_biomes() -> void:
 	for i in range(world_one.terrain.size()):
 		if world_one.terrain[i] != world_two.terrain[i]:
 			same_seed = false
+			print(
+				"Terrain mismatch index=%d seed1=%d seed2=%d"
+				% [i, world_one.terrain[i], world_two.terrain[i]]
+			)
 			break
 	_check(same_seed, "same seed creates identical terrain")
 	_check(world_one.is_ocean_at_position(Vector2(0.5, 24.0)), "ocean border remains infranqueable")

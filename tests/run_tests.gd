@@ -9,11 +9,16 @@ const SimulationCoreScript = preload("res://src/core/simulation_core.gd")
 const SensorSystemScript = preload("res://src/evolution/sensor_system.gd")
 const NeuralControllerScript = preload("res://src/evolution/neural_controller.gd")
 const DayCycleScript = preload("res://src/environment/day_cycle.gd")
+const SaveManagerScript = preload("res://src/save/save_manager.gd")
+const World3DScript = preload("res://src/3d/world_3d.gd")
+const CameraRigScript = preload("res://src/3d/camera_rig.gd")
+const WorldBoundariesScript = preload("res://src/core/world_boundaries.gd")
+const SimulationMetricsScript = preload("res://src/metrics/simulation_metrics.gd")
 
 var _failures: int = 0
 
-func _init() -> void:
-	call_deferred("_run")
+func _initialize() -> void:
+	_run()
 
 func _run() -> void:
 	print("EvoWorld test runner")
@@ -24,8 +29,16 @@ func _run() -> void:
 	_test_creatures()
 	_test_genome()
 	_test_reproduction()
+	_test_simulation_core()
+	_test_neural_evolution()
+	_test_environment()
+	_test_physiology()
+	_test_sexual_reproduction()
+	_test_save_foundation()
+	_test_3d_foundation()
+	_test_metrics_retention()
 	print("Tests: %d failures" % _failures)
-	quit(_failures)
+	quit(1 if _failures > 0 else 0)
 
 func _check(condition: bool, name: String) -> void:
 	if condition:
@@ -205,7 +218,7 @@ func _test_physiology() -> void:
 	var forest_position: Vector2 = Vector2(-INF, -INF)
 	for y in range(world.height):
 		for x in range(world.width):
-			if world.get_terrain_at(x, y) == WorldGrid.TerrainType.FOREST:
+			if world.get_terrain_at(x, y) == WorldGridScript.TerrainType.FOREST:
 				forest_position = Vector2(float(x) + 0.5, float(y) + 0.5)
 				break
 		if forest_position != Vector2(-INF, -INF):
@@ -260,3 +273,87 @@ func _test_sexual_reproduction() -> void:
 	if child != null:
 		_check(child.generation == 1, "sexual descendant advances generation")
 		_check(creatures.get_population() == population_before + 1, "sexual reproduction adds one child")
+
+func _test_save_foundation() -> void:
+	var manager: SaveManagerScript = SaveManagerScript.new("user://evoworld_save_foundation_test")
+	var core: SimulationCoreScript = SimulationCoreScript.new(
+		4242,
+		24,
+		24,
+		8,
+		25,
+		"temperate",
+		180.0
+	)
+	core.advance(0.5)
+
+	var data: Dictionary = manager.capture_state(core)
+	_check(not data.is_empty(), "save capture returns state")
+	_check(data.has("format") and data.has("world") and data.has("creatures"), "save state has core sections")
+	_check(manager.save_slot(core, 1) == OK, "save slot writes successfully")
+
+	var loaded: Dictionary = manager.load_slot(1)
+	_check(not loaded.is_empty(), "save slot loads successfully")
+	_check(int(loaded.get("step_count", -1)) == core.step_count, "loaded save preserves step count")
+
+	var restored: SimulationCoreScript = SimulationCoreScript.new(
+		4242,
+		24,
+		24,
+		8,
+		25,
+		"temperate",
+		180.0
+	)
+	_check(manager.apply_state(restored, loaded), "save state restores a simulation core")
+	_check(restored.world.width == core.world.width, "restored save preserves world width")
+	_check(restored.world.height == core.world.height, "restored save preserves world height")
+	_check(restored.creatures.get_population() == core.creatures.get_population(), "restored save preserves population")
+
+	var absolute_slot: String = ProjectSettings.globalize_path(manager.slot_path(1))
+	var absolute_backup: String = ProjectSettings.globalize_path(manager.slot_path(1) + ".bak")
+	var absolute_temp: String = ProjectSettings.globalize_path(manager.slot_path(1) + ".tmp")
+	if FileAccess.file_exists(manager.slot_path(1)):
+		DirAccess.remove_absolute(absolute_slot)
+	if FileAccess.file_exists(manager.slot_path(1) + ".bak"):
+		DirAccess.remove_absolute(absolute_backup)
+	if FileAccess.file_exists(manager.slot_path(1) + ".tmp"):
+		DirAccess.remove_absolute(absolute_temp)
+
+func _test_3d_foundation() -> void:
+	var main_text: String = FileAccess.get_file_as_string("res://main.tscn")
+	_check(main_text.contains('type="Node3D"'), "main scene root is 3D")
+	_check(load("res://main.tscn") != null, "main 3D scene loads")
+
+	var boundaries: WorldBoundariesScript = WorldBoundariesScript.new(96.0, 96.0)
+	_check(boundaries.contains_3d(Vector3(48.0, 0.0, 48.0)), "3D world boundaries contain center")
+
+	var rig: CameraRigScript = CameraRigScript.new()
+	rig.configure(96.0, 96.0, 28.0, 120.0, 76.0)
+	var state: Dictionary = rig.get_camera_state()
+	_check(absf(float(state.get("zoom", 0.0)) - 76.0) < 0.001, "3D camera default zoom is valid")
+
+	var world: WorldGridScript = WorldGridScript.new(24, 24, 4242, "temperate")
+	var creatures: CreatureSystemScript = CreatureSystemScript.new(4242, 12, 25)
+	creatures.spawn_initial_population(world, 12)
+	var world_3d: World3DScript = World3DScript.new()
+	world_3d.configure(world, creatures, 4242, 2.0)
+	_check(
+		world_3d.find_child("ContinuousEcologicalGrid", true, false) is MeshInstance3D,
+		"3D world creates a terrain mesh"
+	)
+	_check(
+		world_3d.find_child("CreatureInstances", true, false) is MultiMeshInstance3D,
+		"3D world creates creature instances"
+	)
+	world_3d.dispose()
+	world_3d.free()
+	rig.free()
+
+func _test_metrics_retention() -> void:
+	var metrics: SimulationMetricsScript = SimulationMetricsScript.new()
+	metrics.max_history_entries = 16
+	for i in range(40):
+		metrics.record(i, {"population": 1})
+	_check(metrics.history.size() == 16, "metrics history is bounded")
+	_check(int(metrics.history[0].get("step", -1)) == 24, "metrics history keeps newest entries")

@@ -8,14 +8,14 @@ const NeuralControllerScript = preload("res://src/evolution/neural_controller.gd
 
 var _failures: int = 0
 
-func _init() -> void:
-	call_deferred("_run")
+func _initialize() -> void:
+	_run()
 
 func _run() -> void:
 	print("EvoWorld recurrent neural test runner")
 	_test_sensor_and_brain()
 	print("Neural tests: %d failures" % _failures)
-	quit(_failures)
+	quit(1 if _failures > 0 else 0)
 
 func _check(condition: bool, name: String) -> void:
 	if condition:

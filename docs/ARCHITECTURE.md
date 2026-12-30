@@ -162,3 +162,25 @@ O Godot abre o projeto e o runner headless executa os testes sem window/renderer
 5. O primeiro modelo neural sera pequeno e feedforward.
 6. Nao haverah garantia ou afirmacao de comportamento emergente antes dos experimentos.
 7. O modo rapido sera limitado pelo desempenho medido, nao por uma promessa fixa como 100x.
+
+## Fundacao 3D isometrica
+
+A direcao 3D aprovada substitui a apresentacao 2D por uma cena 3D top-down isometrica no `main.tscn`. A mudanca visual nao altera as regras da simulacao:
+
+- `main.gd` instancia o `SimulationCore` existente e avanca o nucleo em `_physics_process(delta)`, mantendo o mesmo fixed-step clock independente da taxa de renderizacao.
+- `src/3d/world_3d.gd` observa o estado de `WorldGrid` e `CreatureSystem` sem aplicar regras biologicas. Ele constroi um unico `ArrayMesh` continuo para o terreno, um `MultiMesh` para alimento renovavel e um `MultiMesh` para criaturas, com capacidade visual prevista de ate 1000 instancias. Nao existe um Node por celula ou por criatura.
+- O terreno usa o campo de altura ecologico existente quando disponivel e aplica cores por bioma para uma leitura low-poly compacta no Renderer Compatibility.
+- `src/3d/camera_rig.gd` fornece uma camera ortografica isometrica, reset em R/Home, pan por WASD/setas ou botao do meio e zoom por roda. O foco e limitado ao retangulo continuo do mundo.
+- `src/core/world_boundaries.gd` concentra operacoes puras de limite e conversao entre coordenadas de grade e coordenadas 3D. Esse modulo pode ser usado por testes headless sem carregar a cena.
+- A populacao inicial continua limitada ao nucleo existente e nao foi elevado artificialmente para 1000 nesta fundacao.
+
+### Controles da fundacao
+
+| Controle | Acao |
+|---|---|
+| Espaco | Pausa/retoma |
+| 1, 2, 3 | Velocidades 0,25x, 1x e 4x |
+| R ou Home | Reset da camera |
+| WASD ou setas | Pan da camera |
+| Botao do meio | Pan por arrasto |
+| Roda do mouse | Zoom |

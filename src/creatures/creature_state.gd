@@ -19,6 +19,10 @@ var immunity_remaining: float = 0.0
 var health: float = 1.0
 var resting: bool = false
 var hidden_state: PackedFloat32Array = PackedFloat32Array()
+var observations: PackedFloat32Array = PackedFloat32Array()
+var neural_decision: Vector4 = Vector4.ZERO
+var neural_initialized: bool = false
+var neural_update_counter: int = 0
 var brain_activity: float = 0.0
 var pregnant: bool = false
 var gestation_remaining: float = 0.0
@@ -30,6 +34,7 @@ var wander_angle: float = 0.0
 var last_movement: Vector2 = Vector2.ZERO
 var food_obtained: float = 0.0
 var alive: bool = true
+var spatial_bucket_index: int = -1
 
 func _init(p_id: int, p_position: Vector2, p_genome: GenomeScript, p_generation: int = 0) -> void:
 	id = p_id
@@ -38,3 +43,5 @@ func _init(p_id: int, p_position: Vector2, p_genome: GenomeScript, p_generation:
 	generation = p_generation
 	hidden_state.resize(6)
 	hidden_state.fill(0.0)
+	observations.resize(16)
+	observations.fill(0.0)

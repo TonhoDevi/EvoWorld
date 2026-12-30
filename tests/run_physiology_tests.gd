@@ -6,8 +6,8 @@ const CreatureStateScript = preload("res://src/creatures/creature_state.gd")
 
 var _failures: int = 0
 
-func _init() -> void:
-	call_deferred("_run")
+func _initialize() -> void:
+	_run()
 
 func _run() -> void:
 	print("EvoWorld physiology test runner")
@@ -15,7 +15,7 @@ func _run() -> void:
 	_test_disease()
 	_test_sexual_reproduction()
 	print("Physiology tests: %d failures" % _failures)
-	quit(_failures)
+	quit(1 if _failures > 0 else 0)
 
 func _check(condition: bool, name: String) -> void:
 	if condition:

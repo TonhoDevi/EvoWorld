@@ -85,6 +85,11 @@
 
 ## Agentes e dependencias
 
+- Para qualquer tarefa de desenvolvimento de jogos, use primeiro a skill `router` de `.agents/skills/router/` e siga a skill especializada indicada.
+- Use apenas as skills do pacote de gamedev que sejam diretamente relevantes ao trabalho; nao habilite ou execute integracoes externas sem necessidade.
+- Quando a tarefa envolver desempenho, use `performance-optimization` e valide qualquer mudanca com baseline e repeticao.
+- Quando a tarefa envolver GDScript, use `godot-gdscript`, `godot-gdscript-headless-testing` e a skill Godot especifica da area.
+- Quando a tarefa envolver visual, use `game-visuals`/`create-game-assets` junto com `godot-shaders` ou `godot-tilemap` apenas quando forem tecnicamente necessarias.
 - Prefira instrucoes nativas do Copilot VS Code a agentes e skills redundantes.
 - Nao instale ECC integralmente nem conte centenas de skills/hooks como solucao.
 - Uma skill externa deve ser pequena, auditada e demonstravelmente necessaria.
