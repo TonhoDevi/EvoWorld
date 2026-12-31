@@ -7,6 +7,7 @@ const WaterCommandScript = preload("res://src/godmode/water_command.gd")
 const FoodCommandScript = preload("res://src/godmode/food_command.gd")
 const TerraformCommandScript = preload("res://src/godmode/terraform_command.gd")
 const ClimateCommandScript = preload("res://src/godmode/climate_command.gd")
+const RelocateCommand = preload("res://src/godmode/relocate_command.gd")
 const ResourceCommandScript = preload("res://src/godmode/resource_command.gd")
 const DiseaseCommandScript = preload("res://src/godmode/disease_command.gd")
 const CureCommandScript = preload("res://src/godmode/cure_command.gd")
@@ -27,6 +28,7 @@ func _initialize() -> void:
 		"test_invalid_intensity_is_atomic",
 		"test_non_finite_input_has_safe_audit",
 		"test_placeholders_are_typed_and_non_mutating",
+		"test_climate_and_relocation",
 		"test_invalid_placeholder_is_rejected",
 		"test_terraform_raise_lower_and_flatten_apply",
 		"test_terraform_default_and_explicit_flatten_targets",
@@ -222,12 +224,35 @@ func test_non_finite_input_has_safe_audit() -> bool:
 	_expect_false(json_text.contains("nan"), "audit omits non-finite numeric values")
 	return true
 
+func test_climate_and_relocation() -> bool:
+	var core := SimulationCore.new(42, 24, 24, 2)
+	var executor := GodCommandExecutorScript.new()
+	var rain := ClimateCommandScript.new(41, Rect2i(1, 1, 1, 1), 30.0)
+	_expect_true(executor.apply(rain, core.world).is_rejected(), "climate requires a cycle")
+	_expect_true(executor.apply(rain, core).is_applied(), "rain applied")
+	core.advance_microsteps(6)
+	_expect_true(core.world.rainfall > 1.0 and is_equal_approx(core.day_cycle.weather_timer, 29.9),
+		"rain propagates on the next fixed step")
+	var drought := ClimateCommandScript.new(44, Rect2i(1, 1, 1, 1), 30.0, 0.0, "drought")
+	_expect_true(executor.apply(drought, core).is_applied(), "drought replaces rain")
+	core.advance_microsteps(6)
+	_expect_true(core.world.rainfall < 1.0, "drought reduces rainfall")
+	var member: CreatureState = core.creatures.creatures[0]
+	var before := member.position
+	_expect_true(executor.apply(RelocateCommand.new(42, member.id, Vector2i.ZERO), core).is_rejected()
+		and member.position == before, "invalid relocation is atomic")
+	var destination := Vector2i(core.creatures.creatures[1].position)
+	_expect_true(executor.apply(RelocateCommand.new(43, member.id, destination), core).is_applied()
+		and member.position == Vector2(destination) + Vector2(0.5, 0.5)
+		and core.creatures.birth_count == 0, "relocation never invents a descendant")
+	return true
+
 func test_placeholders_are_typed_and_non_mutating() -> bool:
 	var world: WorldGridScript = _flat_world()
 	var before: Dictionary = _world_snapshot(world)
 	var executor: GodCommandExecutorScript = GodCommandExecutorScript.new()
 	var commands: Array[GodCommandScript] = [
-		ClimateCommandScript.new(41, Rect2i(2, 2, 1, 1), 2.0),
+		ClimateCommandScript.new(41, Rect2i(2, 2, 1, 1), 2.0, 0.0, "temperature"),
 		ResourceCommandScript.new(42, Rect2i(2, 2, 1, 1), 2.0),
 		DiseaseCommandScript.new(43, Rect2i(2, 2, 1, 1), 2.0),
 		CureCommandScript.new(44, Rect2i(2, 2, 1, 1), 2.0),

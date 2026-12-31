@@ -16,6 +16,7 @@ func _initialize() -> void:
 	var tests: Array[String] = [
 		"_test_thirst_selects_and_approaches_fresh_water",
 		"_test_hunger_arrives_and_consumes_food",
+		"_test_low_reserve_feeding",
 		"_test_tired_creature_seeks_shelter_then_rests",
 		"_test_ready_pair_enters_mating_and_reproduction_stays_eligible",
 		"_test_mating_honors_selected_partner_and_cooldown",
@@ -110,6 +111,26 @@ func _test_thirst_selects_and_approaches_fresh_water() -> bool:
 		failed_direct != null and failed_direct.failures == 1,
 		"direct sensor target failure records a failed water memory outcome"
 	)
+	return true
+
+func _test_low_reserve_feeding() -> bool:
+	var world := _plain_world(1031)
+	var system := CreatureSystemScript.new(1031, 0, 20)
+	var juvenile := _spawn_creature(system, Vector2(12.5, 16.5), 1.0)
+	_set_needs(juvenile, 48.0, 20.0, 18.0)
+	juvenile.age = 0.0
+	juvenile.anxiety = 0.9
+	world.add_food_at(13, 16, 5.0)
+	var stock: float = world.get_food(world.index_at(13, 16))
+	system.step(world, 0.1)
+	_check(juvenile.current_goal == BehaviorTypesScript.GoalId.SEEK_FOOD
+		and juvenile.energy < 48.0, "low reserve motivates food search without free energy")
+	for i in range(30):
+		system.step(world, 0.1)
+	var taken: float = stock - world.get_food(world.index_at(13, 16))
+	_check(juvenile.energy > 48.0 and juvenile.energy <= 48.0 + 8.0 * taken
+		and is_equal_approx(taken, juvenile.food_obtained), "juvenile reserve recovers only from local food")
+	_check(juvenile.anxiety < 0.9, "moderate needs allow distress to subside")
 	return true
 
 func _test_hunger_arrives_and_consumes_food() -> bool:
@@ -350,7 +371,7 @@ func _test_mutual_mating_resolves_both_actions() -> bool:
 		"mutual ready pair enters reciprocal mating on both participants"
 	)
 	var population_before: int = system.get_population()
-	var reproduction_seed: int = _find_seed_below_chance(0.028)
+	var reproduction_seed: int = _find_seed_below_chance(CreatureSystemScript.MATING_RATE_PER_SECOND)
 	system._rng.seed = reproduction_seed
 	system.step(world, 1.0)
 	_check(
@@ -1103,6 +1124,7 @@ func _plain_world(p_seed: int) -> WorldGridScript:
 				)
 	world.resource_revision += 1
 	world.recompute_biome_fields()
+	world.habitat_layout.clear_blocks()
 	return world
 
 func _spawn_creature(

@@ -2,6 +2,9 @@ class_name SaveMigrator
 extends RefCounted
 
 const SaveConfigScript = preload("res://src/config/save_config.gd")
+const CreatureSaveStateScript = preload("res://src/save/creature_save_state.gd")
+const CreatureStateScript = preload("res://src/creatures/creature_state.gd")
+const LineageSystemScript = preload("res://src/evolution/lineage/lineage_system.gd")
 const PhenotypeScript = preload("res://src/evolution/phenotype/phenotype.gd")
 const MemoryStoreScript = preload("res://src/creatures/memory/memory_store.gd")
 const TerritorySystemScript = preload("res://src/ecology/territory/territory_system.gd")
@@ -15,7 +18,7 @@ func migrate(p_data: Dictionary, p_target_version: int = SaveConfigScript.CURREN
 		return {}
 
 	var result: Dictionary = p_data.duplicate(true)
-	var version: int = _detected_version(result)
+	var version: int = SaveConfigScript.detected_version(result)
 	var target: int = maxi(p_target_version, 0)
 	if version < 0:
 		last_error = "invalid_save_version"
@@ -36,6 +39,12 @@ func migrate(p_data: Dictionary, p_target_version: int = SaveConfigScript.CURREN
 				result = _migration_3_to_4(result)
 			4:
 				result = _migration_4_to_5(result)
+			5:
+				result = _migration_5_to_6(result)
+				if result.is_empty():
+					return {}
+			6:
+				result = _migration_6_to_7(result)
 			_:
 				last_error = "unsupported_save_migration"
 				return {}
@@ -50,13 +59,6 @@ func migrate_to_current(p_data: Dictionary) -> Dictionary:
 
 func get_last_error() -> String:
 	return last_error
-
-func _detected_version(p_data: Dictionary) -> int:
-	if p_data.has("version"):
-		return _variant_int(p_data["version"], -1)
-	if p_data.has("format_version"):
-		return _variant_int(p_data["format_version"], -1)
-	return 0
 
 func _migration_0_to_1(p_data: Dictionary) -> Dictionary:
 	if not p_data.has("format"):
@@ -175,6 +177,51 @@ func _migration_4_to_5(p_data: Dictionary) -> Dictionary:
 	_ensure_creature_system(p_data["creatures"], seed_text)
 	_invalidate_shore_sensor_cache(p_data["creatures"])
 	p_data["rng_state"] = _ensure_top_rng_state(p_data, seed_text)
+	return p_data
+
+func _migration_5_to_6(p_data: Dictionary) -> Dictionary:
+	if not p_data.get("creatures") is Dictionary:
+		last_error = "missing_creature_state"
+		return {}
+	var system: Dictionary = p_data["creatures"]
+	if not system.get("creatures") is Array:
+		last_error = "invalid_creature_array"
+		return {}
+	var records: Array = system["creatures"]
+	if records.size() > TerritorySystemScript.HARD_MAX_OWNERS:
+		last_error = "creature_population_exceeds_limit"
+		return {}
+
+	# Only the migrator can request a provisional root. Keep the original v5
+	# fields untouched for validation, including any malformed values.
+	var members: Array[CreatureStateScript] = []
+	for record: Variant in records:
+		if not record is Dictionary or not record.get("genome") is Dictionary:
+			last_error = "invalid_creature_entry"
+			return {}
+		var genome: Dictionary = record["genome"].duplicate(true)
+		_ensure_genome(genome)
+		var position: Array = _ensure_float_array(record.get("position"), 2, 0.0)
+		var member := CreatureStateScript.new(
+			_variant_int(record.get("id"), 0),
+			Vector2(position[0], position[1]),
+			CreatureSaveStateScript.restore_genome(genome),
+			_variant_int(record.get("generation"), 0)
+		)
+		member.alive = _ensure_bool(record.get("alive"), true)
+		members.append(member)
+
+	var lineages := LineageSystemScript.new()
+	if not lineages.restore_state({"ancestry_incomplete": true}, members):
+		last_error = "failed_to_migrate_lineages"
+		return {}
+	for index in range(members.size()):
+		records[index].merge(CreatureSaveStateScript.capture_life_state(members[index]), true)
+	system["lineages"] = lineages.capture_state()
+	return p_data
+
+func _migration_6_to_7(p_data: Dictionary) -> Dictionary:
+	p_data["life_form"] = "mammal"
 	return p_data
 
 func _invalidate_shore_sensor_cache(p_system: Dictionary) -> void:

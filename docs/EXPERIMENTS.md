@@ -1,5 +1,24 @@
 # Experimentos evolutivos
 
+## Ilhas com relevo — ensaio pareado
+
+```powershell
+$godot = "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64_console.exe"
+& $godot --headless --path . --script res://tools/run_evolution_assay.gd -- --population 45 --seeds 4242 --steps 3000 --output user://island_45
+```
+
+Observação: 48×48 temperado, 300 s simulados, limite 180. Com mutação,
+45 iniciais produziram 121 nascimentos, 163 mortes e 3 sobreviventes; a
+primeira das 5 candidaturas apareceu no passo 428. Sem mutação foram 108
+nascimentos, 149 mortes, 4 sobreviventes e 2 candidaturas. Nenhuma foi
+confirmada. Com `--population 2`, o casal foi extinto sem filhos nos dois casos.
+
+Hipótese: dispersão e poucos encontros internos podem limitar a estabilidade.
+Conclusão: há divergência observável, mas não evidência de vantagem evolutiva
+ou de confirmação espontânea nesta seed. A confirmação no teste de interface
+usa dados controlados. Não combinar estes resultados com os do gerador anterior:
+a mesma seed agora produz outro ambiente.
+
 ## Objetivo
 
 Este laboratório verifica determinismo, reprodução, consumo de recursos e

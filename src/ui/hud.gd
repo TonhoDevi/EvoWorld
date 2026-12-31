@@ -16,6 +16,12 @@ signal world_setup_closed
 signal neural_lab_requested
 signal neural_lab_opened
 signal neural_lab_closed
+signal evolution_requested
+signal menu_requested
+signal intervention_requested(operation: String)
+signal world_edit_requested
+signal world_edit_apply_requested
+signal world_edit_cancel_requested
 
 var _root: Control = null
 var _main_ui: Control = null
@@ -50,6 +56,14 @@ var _running: bool = true
 var _active_tool: String = "Select"
 var _main_ui_tween: Tween = null
 var _compact_mode: bool = false
+var reduce_motion: bool = false
+var open_setup_on_ready: bool = true
+var _tree_button: Button
+var _world_edit_button: Button = null
+var _world_edit_apply_button: Button = null
+var _world_edit_cancel_button: Button = null
+var _world_edit_pending_label: Label = null
+var _interventions_button: MenuButton = null
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -62,7 +76,8 @@ func _ready() -> void:
 	_wire_main_focus_navigation()
 	get_viewport().size_changed.connect(_apply_responsive_layout)
 	_apply_responsive_layout()
-	show_world_setup()
+	if open_setup_on_ready:
+		show_world_setup()
 
 func _build_ui() -> void:
 	_root = Control.new()
@@ -113,13 +128,13 @@ func _build_top_bar() -> void:
 	var row := HBoxContainer.new()
 	row.name = "TopBarRow"
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	row.add_theme_constant_override("separation", 11)
+	row.add_theme_constant_override("separation", 7)
 	margin.add_child(row)
 
 	var title_box := VBoxContainer.new()
 	title_box.name = "WorldIdentity"
 	title_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	title_box.custom_minimum_size = Vector2(132.0, 0.0)
+	title_box.custom_minimum_size = Vector2(112.0, 0.0)
 	title_box.add_theme_constant_override("separation", 0)
 	row.add_child(title_box)
 
@@ -196,11 +211,57 @@ func _build_top_bar() -> void:
 	tools_box.custom_minimum_size = Vector2(368.0, 0.0)
 	row.add_child(tools_box)
 
-	var tools_label := Label.new()
-	tools_label.text = "WORLD TOOL"
-	tools_label.add_theme_font_size_override("font_size", 10)
-	tools_label.add_theme_color_override("font_color", Color(0.62, 0.76, 0.76, 1.0))
-	tools_box.add_child(tools_label)
+	var actions_row := HBoxContainer.new()
+	actions_row.name = "ToolActionRow"
+	actions_row.add_theme_constant_override("separation", 5)
+	tools_box.add_child(actions_row)
+	_interventions_button = MenuButton.new()
+	_interventions_button.name = "Interventions"
+	_interventions_button.text = "INTERVENÇÕES   +"
+	_interventions_button.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_interventions_button.add_theme_font_size_override("font_size", 11)
+	_interventions_button.add_theme_color_override("font_color", Color(0.62, 0.95, 0.84))
+	var popup := _interventions_button.get_popup()
+	popup.add_item("Chuva global · 30 s", 0)
+	popup.add_item("Seca global · 30 s", 1)
+	popup.add_item("Realocar seleção · clique no destino", 2)
+	popup.id_pressed.connect(func(index: int) -> void:
+		intervention_requested.emit(["rain", "drought", "relocate"][index])
+	)
+	actions_row.add_child(_interventions_button)
+
+	var editor_row := HBoxContainer.new()
+	editor_row.name = "WorldEditControls"
+	editor_row.add_theme_constant_override("separation", 5)
+	actions_row.add_child(editor_row)
+	_world_edit_button = Button.new()
+	_world_edit_button.name = "WorldEditButton"
+	_world_edit_button.text = "EDITAR MUNDO"
+	_world_edit_button.custom_minimum_size = Vector2(110.0, 32.0)
+	_style_button(_world_edit_button)
+	_world_edit_button.pressed.connect(world_edit_requested.emit)
+	editor_row.add_child(_world_edit_button)
+	_world_edit_pending_label = Label.new()
+	_world_edit_pending_label.name = "WorldEditPendingLabel"
+	_world_edit_pending_label.custom_minimum_size = Vector2(86.0, 0.0)
+	_world_edit_pending_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_world_edit_pending_label.add_theme_color_override("font_color", Color(0.62, 0.95, 0.84))
+	_world_edit_pending_label.hide()
+	editor_row.add_child(_world_edit_pending_label)
+	_world_edit_apply_button = Button.new()
+	_world_edit_apply_button.name = "WorldEditApplyButton"
+	_world_edit_apply_button.text = "Aplicar"
+	_style_button(_world_edit_apply_button)
+	_world_edit_apply_button.pressed.connect(world_edit_apply_requested.emit)
+	_world_edit_apply_button.hide()
+	editor_row.add_child(_world_edit_apply_button)
+	_world_edit_cancel_button = Button.new()
+	_world_edit_cancel_button.name = "WorldEditCancelButton"
+	_world_edit_cancel_button.text = "Cancelar"
+	_style_button(_world_edit_cancel_button)
+	_world_edit_cancel_button.pressed.connect(world_edit_cancel_requested.emit)
+	_world_edit_cancel_button.hide()
+	editor_row.add_child(_world_edit_cancel_button)
 
 	var tools_row := HBoxContainer.new()
 	tools_row.name = "ToolControlRow"
@@ -228,13 +289,22 @@ func _build_top_bar() -> void:
 		_tool_buttons[tool_name] = tool_button
 	_set_tool_selection("Select")
 
+	_tree_button = Button.new()
+	_tree_button.name = "EvolutionButton"
+	_tree_button.text = "Árvore"
+	_tree_button.tooltip_text = "Evolução, diário e objetivos opcionais (T)"
+	_tree_button.custom_minimum_size = Vector2(62.0, 36.0)
+	_style_button(_tree_button)
+	_tree_button.pressed.connect(evolution_requested.emit)
+	row.add_child(_tree_button)
+
 	_setup_button = Button.new()
 	_setup_button.name = "WorldSetupButton"
-	_setup_button.text = "Setup"
+	_setup_button.text = "Menu"
 	_setup_button.focus_mode = Control.FOCUS_ALL
 	_setup_button.custom_minimum_size = Vector2(82.0, 36.0)
 	_style_button(_setup_button)
-	_setup_button.pressed.connect(show_world_setup)
+	_setup_button.pressed.connect(menu_requested.emit)
 	row.add_child(_setup_button)
 
 func _build_left_panel() -> void:
@@ -728,8 +798,22 @@ func _wire_main_focus_navigation() -> void:
 	_tool_buttons["Lower"].focus_neighbor_left = _tool_buttons["Raise"].get_path()
 	_tool_buttons["Lower"].focus_neighbor_right = _tool_buttons["Flatten"].get_path()
 	_tool_buttons["Flatten"].focus_neighbor_left = _tool_buttons["Lower"].get_path()
-	_tool_buttons["Flatten"].focus_neighbor_right = _setup_button.get_path()
-	_setup_button.focus_neighbor_left = _tool_buttons["Flatten"].get_path()
+	_tool_buttons["Flatten"].focus_neighbor_right = _tree_button.get_path()
+	_tree_button.focus_neighbor_left = _tool_buttons["Flatten"].get_path()
+	_tree_button.focus_neighbor_right = _setup_button.get_path()
+	_setup_button.focus_neighbor_left = _tree_button.get_path()
+
+func restore_focus(tree: bool = false) -> void:
+	var target: Button = _tree_button if tree else _pause_button
+	target.call_deferred("grab_focus")
+
+func setup_speed() -> float:
+	return _startup_setup.get_time_scale()
+
+func apply_settings(values: Dictionary) -> void:
+	reduce_motion = values.reduce_motion or values.reduce_flash
+	_startup_setup.set_reduced_motion(reduce_motion)
+	_root.theme.default_font_size = 17 if values.large_text else 15
 
 func _on_pause_pressed() -> void:
 	_running = not _running
@@ -778,9 +862,30 @@ func hide_world_setup() -> void:
 	_animate_main_ui_entry()
 	_pause_button.call_deferred("grab_focus")
 
+func get_setup_life_form() -> int:
+	return _startup_setup.get_life_form() if _startup_setup != null else 0
+
+func set_world_edit_mode(p_enabled: bool) -> void:
+	_interventions_button.visible = not p_enabled
+	_world_edit_button.visible = not p_enabled
+	_world_edit_apply_button.visible = p_enabled
+	_world_edit_cancel_button.visible = p_enabled
+	_world_edit_pending_label.visible = p_enabled
+	_world_edit_apply_button.disabled = p_enabled
+	set_world_edit_pending(0)
+
+func set_world_edit_pending(p_count: int) -> void:
+	if _world_edit_pending_label == null:
+		return
+	_world_edit_pending_label.text = "%d alterações" % maxi(p_count, 0)
+	_world_edit_apply_button.disabled = p_count <= 0
+
 func _animate_main_ui_entry() -> void:
 	if _main_ui_tween != null and _main_ui_tween.is_valid():
 		_main_ui_tween.kill()
+	if reduce_motion:
+		_main_ui.modulate.a = 1.0
+		return
 	_main_ui.modulate.a = 0.72
 	_main_ui_tween = create_tween().set_ignore_time_scale(true)
 	_main_ui_tween.tween_property(_main_ui, "modulate:a", 1.0, 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
@@ -878,6 +983,10 @@ func update_status(p_snapshot: Dictionary, p_running: bool, p_time_scale: float)
 	)
 	update_metrics(p_snapshot)
 
+func clear_metrics() -> void:
+	_metrics_view.clear()
+
+
 func update_metrics(p_snapshot: Dictionary) -> void:
 	if _metrics_view != null:
 		_metrics_view.update_snapshot(p_snapshot)
@@ -923,17 +1032,15 @@ func update_lineage(p_creature: CreatureStateScript) -> void:
 	if p_creature == null:
 		_lineage_label.text = "Select a creature to inspect lineage depth."
 		return
-	var sex: String = "Female" if p_creature.genome.sex < 0.5 else "Male"
-	var partner: String = "none" if p_creature.partner_id < 0 else str(p_creature.partner_id)
-	var state: String = "Pregnant" if p_creature.pregnant else "Not pregnant"
+	var parents: String = "Unknown" if p_creature.ancestry_incomplete else "Founding population"
+	if p_creature.parent_a_id > 0:
+		parents = str(p_creature.parent_a_id)
+		if p_creature.parent_b_id > 0:
+			parents += " + " + str(p_creature.parent_b_id)
 	_lineage_label.text = (
-		"ID " + str(p_creature.id)
-		+ "  |  Generation " + str(p_creature.generation) + "\n"
-		+ "Sex " + sex
-		+ "  |  Partner " + partner + "\n"
-		+ state
-		+ "  |  Target lifespan " + str(snapped(p_creature.genome.lifespan, 0.1)) + "\n"
-		+ "Direct parent IDs are not recorded."
+		"Branch %d  |  D %.2f%%\nParents: %s\nBorn: %s  |  Young: %d"
+		% [p_creature.branch_id, p_creature.ancestral_distance * 100.0, parents,
+			"?" if p_creature.ancestry_incomplete else str(p_creature.birth_step), p_creature.offspring_count]
 	)
 
 func update_brain(p_creature: CreatureStateScript) -> void:

@@ -49,6 +49,18 @@ var pregnant: bool = false
 var gestation_remaining: float = 0.0
 var partner_id: int = -1
 var generation: int = 0
+var parent_a_id: int = -1
+var parent_b_id: int = -1
+var founder_id: int = -1
+var lineage_id: int = 1
+var branch_id: int = 1
+var birth_step: int = 0
+var ancestry_incomplete: bool = false
+var ancestral_distance: float = 0.0
+var water_obtained: float = 0.0
+var movement_energy: float = 0.0
+var distance_travelled: float = 0.0
+var offspring_count: int = 0
 var genome: GenomeScript = null
 var reproduction_cooldown: float = 0.0
 var wander_angle: float = 0.0
@@ -56,12 +68,16 @@ var last_movement: Vector2 = Vector2.ZERO
 var navigation_stuck_seconds: float = 0.0
 var navigation_repath_count: int = 0
 var navigation_trace: Dictionary = {}
+var attention_creature_id: int = -1
+var attention_remaining: float = 0.0
+var attention_cooldown: float = 0.0
 var food_obtained: float = 0.0
 var alive: bool = true
 var spatial_bucket_index: int = -1
 
 func _init(p_id: int, p_position: Vector2, p_genome: GenomeScript, p_generation: int = 0) -> void:
 	id = p_id
+	founder_id = p_id
 	position = p_position
 	genome = p_genome
 	generation = p_generation
@@ -69,3 +85,7 @@ func _init(p_id: int, p_position: Vector2, p_genome: GenomeScript, p_generation:
 	hidden_state.fill(0.0)
 	observations.resize(16)
 	observations.fill(0.0)
+
+func get_energy_capacity() -> float:
+	var size: float = genome.get_phenotype().body_size
+	return 100.0 - 10.0 * (GenomeScript.PhenotypeScript.BODY_SIZE_MAX - size)

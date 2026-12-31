@@ -14,6 +14,7 @@ func _initialize() -> void:
 		"_test_traversal_costs_and_reasons",
 		"_test_water_access_resolution",
 		"_test_shared_category_fields_and_invalidation",
+		"_test_local_food_route",
 		"_test_target_resolution",
 		"_test_no_corner_cut_and_stuck_guard",
 		"_test_capacity_specific_paths_share_cache",
@@ -294,6 +295,21 @@ func _test_shared_category_fields_and_invalidation() -> bool:
 		== NavigationGridScript.BlockedReason.NO_DESTINATIONS,
 		"missing category destinations return a typed reason"
 	)
+	return true
+
+func _test_local_food_route() -> bool:
+	var world := _flat_world(12, 12, 722)
+	_set_food(world, 5, 5, 2.0)
+	_set_food(world, 6, 4, 2.0)
+	var system := NavigationFieldSystemScript.new(world)
+	for cell: Vector2i in [Vector2i(5, 5), Vector2i(5, 4), Vector2i(2, 2)]:
+		var local := system.query_food_step(cell, 0.0)
+		var shared := system.query_next_step(NavigationFieldSystemScript.FOOD, cell)
+		_check(local.next_cell == shared.next_cell and local.at_destination == shared.at_destination,
+			"local food and shared field agree on arrival, ties and distant routes")
+	world.consume_food_at_position(Vector2(5.5, 5.5), 2.0)
+	_check(not system.query_food_step(Vector2i(5, 5), 0.0).at_destination,
+		"consumed food immediately ceases to be a destination")
 	return true
 
 func _test_target_resolution() -> bool:
@@ -747,6 +763,7 @@ func _flat_world(
 		world.slope[index] = 0.0
 		world.shelter_capacity[index] = 0.65
 	world.recompute_biome_fields()
+	world.habitat_layout.clear_blocks()
 	return world
 
 func _set_ocean(p_world: WorldGridScript, p_x: int, p_y: int) -> void:

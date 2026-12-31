@@ -192,7 +192,14 @@ para saves anteriores. Saves v4 persistem memória por criatura, origem e ID do
 alvo lembrado, pending claims territoriais, cursor de batch e toda a cadência
 necessária para retomar um microbatch sem decay multiplicado por seis.
 
-O schema atual é v5. A migração `4→5` adiciona `swimming_capacity`, estado de
+O schema atual é v7. A migração `6→7` persiste a forma de vida do mundo;
+saves anteriores adotam mamífero. A migração `5→6` registra origem incompleta sem inventar
+pais. Novos saves incluem referências genéticas, IDs, ramos, janelas reprodutivas
+e diário. `LineageSystem` recebe eventos do ciclo de vida e consolida ramos
+ao final do passo. `LineageMetrics` compara coortes; `DiscoveryController`
+consome os snapshots e eventos sem conceder vantagens às criaturas.
+
+A migração `4→5` adiciona `swimming_capacity`, estado de
 travamento/repath e invalida caches sensores antigos que apontavam para o centro
 de lagos. Altura, água, revisões de terreno/recurso e biomas são restaurados antes
 da primeira consulta de navegação. Caches de flow field e posições interpoladas
@@ -228,16 +235,39 @@ O Godot abre o projeto e o runner headless executa os testes sem window/renderer
 A direcao 3D aprovada substitui a apresentacao 2D por uma cena 3D top-down isometrica no `main.tscn`. A mudanca visual nao altera as regras da simulacao:
 
 - `main.gd` instancia o `SimulationCore` existente e avanca o nucleo em `_physics_process(delta)`, mantendo o mesmo fixed-step clock independente da taxa de renderizacao.
-- `src/3d/world_3d.gd` observa o estado de `WorldGrid` e `CreatureSystem` sem aplicar regras biologicas. Ele constroi um unico `ArrayMesh` continuo para o terreno, um `MultiMesh` para alimento renovavel e um `MultiMesh` para criaturas, com capacidade visual prevista de ate 1000 instancias. Nao existe um Node por celula ou por criatura.
-- O terreno usa diretamente o `height_field` autoritativo do núcleo. A projeção
-  aplica somente uma escala vertical global; não soma relevo escondido por tipo
-  de terreno. Malha, ray picking, slope, navegação e save enxergam a mesma origem.
+- `src/3d/world_3d.gd` observa a grade e as criaturas. Uma malha contínua,
+  dez lotes de habitat e três níveis de detalhe para criaturas dispensam
+  um Node por célula ou planta. Um pool de no máximo oito rigs detalhados é
+  promovido apenas no close-up ou seleção.
+- `CreaturePresentation` traduz `GoalId`/`ActionId` em pose e símbolo somente
+  leitura. Decidir, calcular caminho e animar continuam em camadas separadas.
+- O rig mamífero, réptil ou ave recebe estado real de caminhada, observação,
+  consumo, descanso e atenção social. Ele nunca altera energia ou destino.
+- `HabitatLayout` produz posição, classe e raio de bloqueio uma única vez.
+  Renderer e `WaterTraversalProfile` consomem o mesmo layout; troncos e rochas
+  são fatos da navegação, não uma colisão visual separada.
+- O gerador combina ruídos derivados da seed para costa, cristas, umidade e
+  temperatura. Preserva terra ligada ao centro por vizinhos cardinais,
+  escava lagos em bacias e limita o desnível inicial a 0,19 por passo cardinal.
+  A edição pode tornar um passo intransitável a partir de 0,28.
+- O `height_field` alimenta declividade, navegação, save e vértices 3D.
+  A malha usa altura × 14 e uma superfície de mar em −0,35 acima do fundo.
+  Picking e posicionamento usam os mesmos triângulos. O oceano além da
+  grade é decorativo e não admite intervenções.
+- Savana (6), alpino (7) e brejo (8) seguem os seis IDs originais. A capacidade
+  em terra é `base × (0,75 + 0,25 × recurso × vegetação)`, limitada pelo teto
+  da grade. O oceano e a água doce não produzem alimento terrestre.
+  Os multiplicadores recurso/vegetação/abrigo são respectivamente
+  `0,85/0,80/0,45`, `0,40/0,35/0,85` e `1,15/1,40/0,75`.
 - `src/3d/camera_rig.gd` fornece uma camera ortografica isometrica, reset em R/Home, pan por WASD/setas ou botao do meio e zoom por roda. O foco e limitado ao retangulo continuo do mundo.
 - `World3D` mantém posição, yaw e passo visuais independentes da posição lógica.
   LOD0 usa 60 Hz e LODs distantes atualizam com cadência menor.
 - O painel neural não é persistente. O `NeuralLab` é criado sob demanda, pausa a
   simulação e restaura exatamente o estado de execução anterior ao fechar.
 - `src/core/world_boundaries.gd` concentra operacoes puras de limite e conversao entre coordenadas de grade e coordenadas 3D. Esse modulo pode ser usado por testes headless sem carregar a cena.
+- `WorldEditSession` trabalha sobre um clone do estado do terreno. Enquanto
+  ativo, a simulação e os corpos ficam congelados; Apply recalcula uma vez,
+  reposiciona corpos bloqueados e reconstrói a cena. Cancel descarta o clone.
 - A populacao inicial continua limitada ao nucleo existente e nao foi elevado artificialmente para 1000 nesta fundacao.
 
 ### Controles da fundacao

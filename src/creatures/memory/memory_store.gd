@@ -330,6 +330,9 @@ func advance_simulation(p_delta: float) -> int:
 		return 0
 
 	_simulation_time = advanced_time
+	if _active_count == 0:
+		_last_decay_visit_count = 0
+		return 0
 	_last_decay_visit_count = capacity
 	var removed_count: int = 0
 	for slot in range(capacity):
@@ -448,6 +451,8 @@ func get_avoidance_score(
 	p_creature_id: Variant = null,
 	p_radius: float = DEFAULT_DANGER_AVOIDANCE_RADIUS
 ) -> float:
+	if _active_count == 0:
+		return 0.0
 	var has_position: bool = MemoryTypesScript.is_valid_position(p_position)
 	var has_target_id: bool = _is_valid_creature_id(p_creature_id)
 	if not has_position and not has_target_id:

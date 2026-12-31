@@ -31,6 +31,8 @@ var _unchanged_refreshes: int = 0
 var _deferred_refreshes: int = 0
 var _rebuild_count: int = 0
 var _navigation_grid: NavigationGridScript = null
+# Alcance relativo da Forma de vida; 1.0 não altera o raio base do genoma.
+var perception_scale: float = 1.0
 
 func invalidate() -> void:
 	_cached_revision = -1
@@ -231,7 +233,7 @@ func build_observations_into(
 	p_observations[6] = clampf(p_creature.disease_remaining / 60.0, 0.0, 1.0)
 	p_observations[7] = clampf(p_creature.age / maxf(p_creature.genome.lifespan, 1.0), 0.0, 1.0)
 
-	var radius: float = 12.0 * p_creature.genome.perception
+	var radius: float = 12.0 * p_creature.genome.perception * perception_scale
 	_write_cached_resource_sensors(
 		p_observations,
 		8,

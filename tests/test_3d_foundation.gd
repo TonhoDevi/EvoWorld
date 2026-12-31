@@ -106,6 +106,24 @@ func _test_world_3d_scene() -> void:
 		100.0
 	)
 	_check(picked == Vector2i(12, 8), "height-aware picking maps to the raised terrain cell")
+	world.height_field.fill(0.0)
+	for y: int in range(6, 11):
+		world.height_field[world.index_at(9, y)] = 0.70
+	world_3d.refresh_terrain()
+	var ridge_hit := world_3d.ray_to_grid(Vector3(6, 14, 16.5), Vector3(1, -0.5, 0))
+	_check(ridge_hit == Vector2i(8, 8), "the near side of a ridge hides the plain behind it")
+	var beach := world.index_at(12, 8)
+	var sea := world.index_at(13, 8)
+	world.terrain[beach] = WorldGridScript.TerrainType.BEACH
+	world.height_field[beach] = 0.015
+	world.terrain[sea] = WorldGridScript.TerrainType.OCEAN
+	world.height_field[sea] = -0.42
+	world_3d.refresh_terrain()
+	_check(
+		is_equal_approx(world_3d.ground_height(Vector2(12.5, 8)), World3DScript.SEA_LEVEL)
+		and world.get_height_at_position(Vector2(12.5, 8)) < -0.1,
+		"coastal mesh covers the interpolated sea floor without modifying depth"
+	)
 	world_3d.dispose()
 	world_3d.free()
 
@@ -189,6 +207,9 @@ func _test_camera_and_boundaries() -> void:
 			and is_equal_approx(float(rig.get_camera_state().get("focus_z", 0.0)), 34.0),
 		"camera follow tracks a world target"
 	)
+	rig.reduced_motion = true
+	await process_frame
+	_check(is_equal_approx(rig.position.y, 4.0), "camera follows elevation above sea level")
 	rig.pan_world(Vector2(1.0, 0.0))
 	_check(not rig.is_following(), "manual pan cancels camera follow")
 	rig.start_following(Vector3(64.0, 0.0, 32.0))
@@ -253,9 +274,18 @@ func _test_main_controls_and_selection() -> void:
 		return
 
 	_check(
-		bool(main_scene.get("_setup_open")) and not core.is_running(),
-		"startup setup pauses simulation"
+		main_scene.get("router").visible and not setup.visible and not core.is_running(),
+		"initial menu owns input before opening setup"
 	)
+	(main_scene.find_child("SandboxButton", true, false) as Button).pressed.emit()
+	_check(setup.visible and not core.is_running(), "sandbox opens paused setup")
+	setup.call("_on_cancel_pressed")
+	_check(main_scene.get("router").visible and not core.is_running(), "cancel returns to menu")
+	(main_scene.find_child("SandboxButton", true, false) as Button).pressed.emit()
+	(main_scene.find_child("StartWorldButton", true, false) as Button).pressed.emit()
+	core = main_scene.get("core")
+	world_3d = main_scene.get("world_3d")
+	hud.call("show_world_setup")
 	setup.call("_on_cancel_pressed")
 	_check(core.is_running(), "setup cancel resumes previously running simulation")
 

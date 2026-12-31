@@ -35,6 +35,7 @@ static func capture_system(p_creatures: Variant) -> Dictionary:
 		"food_obtained_total": float(p_creatures.food_obtained_total),
 		"sensor_cache": p_creatures._sensor_system.capture_state(),
 		"territory": p_creatures.capture_territory_state(),
+		"lineages": p_creatures.lineages.capture_state(),
 		"creatures": creature_data,
 	}
 
@@ -52,7 +53,7 @@ static func capture_creature(p_creature: Variant) -> Dictionary:
 	for value in p_creature.observations:
 		observations.append(float(value))
 
-	return {
+	var data: Dictionary = {
 		"id": int(p_creature.id),
 		"position": [float(p_creature.position.x), float(p_creature.position.y)],
 		"energy": float(p_creature.energy),
@@ -94,6 +95,24 @@ static func capture_creature(p_creature: Variant) -> Dictionary:
 		"food_obtained": float(p_creature.food_obtained),
 		"alive": bool(p_creature.alive),
 	}
+	data.merge(capture_life_state(p_creature))
+	return data
+
+static func capture_life_state(p_creature: CreatureStateScript) -> Dictionary:
+	return {
+		"parent_a_id": p_creature.parent_a_id,
+		"parent_b_id": p_creature.parent_b_id,
+		"founder_id": p_creature.founder_id,
+		"lineage_id": p_creature.lineage_id,
+		"branch_id": p_creature.branch_id,
+		"birth_step": p_creature.birth_step,
+		"ancestry_incomplete": p_creature.ancestry_incomplete,
+		"ancestral_distance": p_creature.ancestral_distance,
+		"water_obtained": p_creature.water_obtained,
+		"movement_energy": p_creature.movement_energy,
+		"distance_travelled": p_creature.distance_travelled,
+		"offspring_count": p_creature.offspring_count,
+	}
 
 static func capture_genome(p_genome: Variant) -> Dictionary:
 	if p_genome == null:
@@ -133,6 +152,7 @@ static func restore_system(
 	p_creatures.birth_count = maxi(_variant_int(p_data.get("birth_count", 0), 0), 0)
 	p_creatures.death_count = maxi(_variant_int(p_data.get("death_count", 0), 0), 0)
 	p_creatures.food_obtained_total = maxf(float(p_data.get("food_obtained_total", 0.0)), 0.0)
+	p_creatures.water_obtained_total = 0.0
 
 	var genetics_data: Dictionary = p_data.get("genetics", {})
 	if p_creatures._genetics != null:
@@ -174,7 +194,7 @@ static func restore_system(
 	var sensor_cache: Dictionary = p_data.get("sensor_cache", {})
 	if p_world == null or not p_creatures._sensor_system.restore_state(p_world, sensor_cache):
 		p_creatures.invalidate_sensor_index()
-	return true
+	return p_creatures.lineages.restore_state(p_data["lineages"], p_creatures.creatures)
 
 static func restore(
 	p_creatures: Variant,
@@ -259,6 +279,18 @@ static func restore_creature(p_data: Dictionary) -> CreatureStateScript:
 	creature.pregnant = bool(p_data.get("pregnant", false))
 	creature.gestation_remaining = float(p_data.get("gestation_remaining", 0.0))
 	creature.partner_id = _variant_int(p_data.get("partner_id", -1), -1)
+	creature.parent_a_id = int(p_data["parent_a_id"])
+	creature.parent_b_id = int(p_data["parent_b_id"])
+	creature.founder_id = int(p_data["founder_id"])
+	creature.lineage_id = int(p_data["lineage_id"])
+	creature.branch_id = int(p_data["branch_id"])
+	creature.birth_step = int(p_data["birth_step"])
+	creature.ancestry_incomplete = bool(p_data["ancestry_incomplete"])
+	creature.ancestral_distance = float(p_data["ancestral_distance"])
+	creature.water_obtained = float(p_data["water_obtained"])
+	creature.movement_energy = float(p_data["movement_energy"])
+	creature.distance_travelled = float(p_data["distance_travelled"])
+	creature.offspring_count = int(p_data["offspring_count"])
 	creature.reproduction_cooldown = float(p_data.get("reproduction_cooldown", 0.0))
 	creature.wander_angle = float(p_data.get("wander_angle", 0.0))
 
@@ -313,6 +345,9 @@ static func _capture_behavior(p_creature: Variant) -> Dictionary:
 		"last_event_id": int(state.last_event_id),
 		"reevaluation_remaining": float(p_creature.behavior_reevaluation_remaining),
 		"reevaluation_count": int(p_creature.behavior_reevaluation_count),
+		"attention_creature_id": int(p_creature.attention_creature_id),
+		"attention_remaining": maxf(float(p_creature.attention_remaining), 0.0),
+		"attention_cooldown": maxf(float(p_creature.attention_cooldown), 0.0),
 		"target_available": target_available,
 		"target_goal_id": int(p_creature.behavior_target_goal),
 		"target_position": [float(target_position.x), float(target_position.y)],
@@ -367,6 +402,18 @@ static func _restore_behavior(
 	p_creature.behavior_reevaluation_count = maxi(
 		_variant_int(p_data.get("reevaluation_count", 0), 0),
 		0
+	)
+	p_creature.attention_creature_id = _variant_int(
+		p_data.get("attention_creature_id", -1),
+		-1
+	)
+	p_creature.attention_remaining = maxf(
+		float(p_data.get("attention_remaining", 0.0)),
+		0.0
+	)
+	p_creature.attention_cooldown = maxf(
+		float(p_data.get("attention_cooldown", 0.0)),
+		0.0
 	)
 	p_creature.behavior_target_available = bool(p_data.get("target_available", false))
 	p_creature.behavior_target_goal = int(

@@ -17,9 +17,9 @@ func _run() -> void:
 	_run_save_migration_tests()
 
 func _run_save_migration_tests() -> void:
-	_manager = SaveManagerScript.new("user://evoworld_save_migration_test")
-	_cleanup()
+	_manager = SaveManagerScript.new("res://.godot/save_migration_%d" % OS.get_process_id())
 	_test_old_version_migrations()
+	_test_v5_lineage_migration()
 	_test_newer_save_rejected()
 	_cleanup()
 	print("SAVE_MIGRATION " + ("ok" if _failures == 0 else "FAIL"))
@@ -32,11 +32,24 @@ func _check(p_condition: bool, p_name: String) -> void:
 		push_error("FAIL: " + p_name)
 		_failures += 1
 
+func _v5_fixture(core: SimulationCoreScript) -> Dictionary:
+	var data: Dictionary = _manager.capture_state(core)
+	data["version"] = 5
+	data.creatures.erase("lineages")
+	for record: Dictionary in data.creatures.creatures:
+		for key: String in [
+			"parent_a_id", "parent_b_id", "founder_id", "lineage_id", "branch_id",
+			"birth_step", "ancestry_incomplete", "ancestral_distance", "water_obtained",
+			"movement_energy", "distance_travelled", "offspring_count",
+		]:
+			record.erase(key)
+	return data
+
 func _test_old_version_migrations() -> void:
 	var core: SimulationCoreScript = SimulationCoreScript.new(4242, 16, 12, 8, 25, "temperate", 180.0)
 	core.advance(0.2)
 	var state: SaveState = SaveStateScript.new()
-	var snapshot: Dictionary = state.capture_state(core)
+	var snapshot: Dictionary = _v5_fixture(core)
 
 	var version_one: Dictionary = snapshot.duplicate(true)
 	version_one["version"] = 1
@@ -160,7 +173,7 @@ func _test_old_version_migrations() -> void:
 	)
 	_check(validator.validate(migrated_four), "migrated version 4 is valid")
 
-	var current_with_legacy_cache: Dictionary = snapshot.duplicate(true)
+	var current_with_legacy_cache: Dictionary = state.capture_state(core)
 	current_with_legacy_cache["creatures"]["sensor_cache"]["schema"] = 1
 	current_with_legacy_cache["creatures"]["sensor_cache"].erase("revision_lag")
 	_check(
@@ -194,6 +207,70 @@ func _test_old_version_migrations() -> void:
 	_check(migrated_zero["version"] == SaveConfigScript.CURRENT_VERSION, "missing-version save reaches current version")
 	_check(validator.validate(migrated_zero), "migrated missing-version save is valid")
 
+func _test_v5_lineage_migration() -> void:
+	var core := SimulationCoreScript.new(8765, 24, 24, 4, 25)
+	core.advance_microsteps(15)
+	var member: CreatureState = core.creatures.creatures[0]
+	member.generation = 7
+	member.partner_id = core.creatures.creatures[1].id
+	member.food_obtained = 42.25
+	var legacy: Dictionary = _v5_fixture(core)
+	var migrator := SaveMigratorScript.new()
+	var migrated: Dictionary = migrator.migrate_to_current(legacy)
+	_check(
+		migrated.version == 7 and migrated.life_form == "mammal" and legacy.version == 5 and not legacy.creatures.has("lineages")
+		and not legacy.creatures.creatures[0].has("parent_a_id"),
+		"v5 migration produces a separate v7 snapshot with a mammal fallback"
+	)
+	var tree: Dictionary = migrated.creatures.lineages
+	_check(
+		tree.schema_version == 1 and tree.ancestry_incomplete
+		and tree.branches.size() == 1 and tree.branches[0].status == "root"
+		and tree.journal.is_empty() and tree.origins.size() == legacy.creatures.creatures.size(),
+		"v5 migration builds a provisional root without inventing past discoveries"
+	)
+	var marker: Dictionary = migrated.duplicate(true)
+	marker.creatures.lineages = {"ancestry_incomplete": true}
+	_check(not SaveValidatorScript.new().validate(marker), "even migrated members require a complete v6 tree")
+	_check(_manager.save_atomic(_manager.slot_path(0), legacy) == OK, "legacy fixture writes to a test slot")
+	var restored: SimulationCoreScript = _manager.create_core_from_save(_manager.slot_path(0))
+	_check(restored != null, "a v5 slot opens through the regular loader")
+	if restored == null:
+		return
+	var unknown: bool = true
+	for creature: CreatureState in restored.creatures.creatures:
+		unknown = unknown and creature.ancestry_incomplete and creature.parent_a_id == -1 \
+			and creature.parent_b_id == -1 and creature.branch_id == 1 and creature.lineage_id == 1
+	_check(unknown, "existing creatures keep unknown parents even with a known partner")
+	var parent: CreatureState = restored.creatures.creatures[0]
+	_check(
+		parent.generation == member.generation and parent.food_obtained == member.food_obtained
+		and restored.creatures.simulation_step == core.creatures.simulation_step
+		and restored.creature_batch_index == core.creature_batch_index
+		and restored.creatures.max_population == core.creatures.max_population
+		and _manager.capture_state(restored).rng_state == legacy.rng_state,
+		"v5 migration preserves life history, microbatch, population cap and RNG streams"
+	)
+	parent.age = 15.0
+	parent.energy = 95.0
+	parent.hunger = 0.0
+	parent.thirst = 0.0
+	parent.tiredness = 0.0
+	var child: CreatureState = restored.creatures.try_reproduce(parent, restored.world, 0.1, true)
+	_check(
+		child != null and child.parent_a_id == parent.id and child.parent_b_id == -1
+		and child.birth_step == core.creatures.simulation_step and not child.ancestry_incomplete,
+		"the first post-migration birth has a known origin"
+	)
+	_check(_manager.save_slot(restored, 0) == OK, "a migrated world can be saved in v6")
+	var reloaded: SimulationCoreScript = _manager.create_core_from_save(_manager.slot_path(0))
+	_check(
+		reloaded != null and reloaded.creatures.lineages.ancestry_incomplete
+		and reloaded.creatures.creatures[0].ancestry_incomplete
+		and reloaded.creatures.creatures.back().parent_a_id == parent.id,
+		"saving again retains both legacy uncertainty and new parent links"
+	)
+
 func _test_newer_save_rejected() -> void:
 	var path: String = _manager.base_directory + "/newer.json"
 	var future: Dictionary = {
@@ -203,11 +280,17 @@ func _test_newer_save_rejected() -> void:
 		"world": {},
 		"creatures": {},
 	}
+	var current := SimulationCoreScript.new(4242, 16, 16, 3, 25)
+	_check(_manager.save_to_path(current, path) == OK, "a readable backup predates the newer save")
 	_check(_manager.save_atomic(path, future) == OK, "future-version fixture writes")
 	var result: Dictionary = _manager.load_save_with_status(path)
 	_check(not result["ok"], "future-version save is rejected")
 	_check(result["status"] == "newer_version", "future-version status is newer_version")
 	_check(result["data"].is_empty(), "future-version save exposes no partial state")
+	_check(
+		_manager.save_to_path(current, path) != OK and _manager.load_save_with_status(path).status == "newer_version",
+		"a newer primary cannot be replaced by an older build"
+	)
 
 func _cleanup() -> void:
 	var paths: Array[String] = [
@@ -226,3 +309,4 @@ func _cleanup() -> void:
 		var absolute_path: String = ProjectSettings.globalize_path(path)
 		if FileAccess.file_exists(path):
 			DirAccess.remove_absolute(absolute_path)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(_manager.base_directory))

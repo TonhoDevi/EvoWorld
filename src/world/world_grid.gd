@@ -5,6 +5,8 @@ const TerrainGeneratorScript = preload("res://src/world/terrain_generator.gd")
 const SeededRandomScript = preload("res://src/world/seeded_random.gd")
 const BiomeClassifierScript = preload("res://src/world/biomes/biome_classifier.gd")
 const BiomeDefinitionScript = preload("res://src/world/biomes/biome_definition.gd")
+const HabitatLayoutScript = preload("res://src/world/habitat_layout.gd")
+const WorldRecipeScript = preload("res://src/world/world_recipe.gd")
 
 # Ocean cells are deliberately ignored by the biome registry and use this sentinel.
 const OCEAN_BIOME_ID: int = -1
@@ -48,6 +50,7 @@ var biome_shelter_multiplier: PackedFloat32Array = PackedFloat32Array()
 # Shelter remains a world-domain capacity factor until creature behavior consumes it.
 var shelter_capacity: PackedFloat32Array = PackedFloat32Array()
 var walkability: PackedFloat32Array = PackedFloat32Array()
+var habitat_layout: HabitatLayoutScript = HabitatLayoutScript.new()
 var _tmp_food: PackedFloat32Array = PackedFloat32Array()
 var preset_name: String = "temperate"
 var seed: int = 1
@@ -126,6 +129,7 @@ func _init(
 		_tmp_food[i] = 0.0
 
 	_generate_seeded_world()
+	habitat_layout.rebuild(self)
 	resource_revision = 1
 	terrain_revision = 1
 	water_revision = 1
@@ -164,6 +168,7 @@ func recompute_biome_fields() -> bool:
 	if changed:
 		resource_revision += 1
 		terrain_revision += 1
+		habitat_layout.rebuild(self)
 	return changed
 
 func _rebuild_biome_fields() -> bool:
@@ -294,7 +299,7 @@ func _recompute_biome_cell(p_index: int) -> bool:
 	changed = _set_biome_float_value(
 		shelter_capacity,
 		p_index,
-		new_shelter_multiplier
+		new_shelter_multiplier * WorldRecipeScript.shelter_multiplier(preset_name)
 	) or changed
 	changed = _set_biome_float_value(
 		walkability,
@@ -421,7 +426,7 @@ func get_slope(index: int) -> float:
 func get_walkability(index: int) -> float:
 	if index < 0 or index >= walkability.size():
 		return 0.0
-	return walkability[index]
+	return 0.0 if is_habitat_blocked(index) else walkability[index]
 
 func get_biome_resource_multiplier(index: int) -> float:
 	if index < 0 or index >= biome_resource_multiplier.size():
@@ -566,6 +571,20 @@ func is_walkable_at_position(position: Vector2) -> bool:
 
 func is_walkable_at(x: int, y: int) -> bool:
 	return get_walkability_at(x, y) > 0.0
+
+func is_habitat_blocked(p_index: int) -> bool:
+	return (
+		p_index >= 0
+		and p_index < walkability.size()
+		and habitat_layout.is_blocked_at(
+			p_index % width,
+			p_index / width,
+			width
+		)
+	)
+
+func refresh_habitat_layout(p_max_instances: int = HabitatLayoutScript.DEFAULT_MAX_INSTANCES) -> void:
+	habitat_layout.rebuild(self, p_max_instances)
 
 func apply_height_edits(p_edits: Array) -> Dictionary:
 	return apply_terrain_edits(p_edits)
@@ -817,6 +836,7 @@ func step(delta: float) -> void:
 		return
 
 	var revision_changes: int = 0
+	var renewal: float = WorldRecipeScript.food_renewal(preset_name)
 
 	for y in range(height):
 		for x in range(width):
@@ -838,7 +858,7 @@ func step(delta: float) -> void:
 				TerrainType.DRYLAND:
 					growth_rate = 0.004
 
-			var regrowth: float = growth_rate * rainfall * effective_delta
+			var regrowth: float = growth_rate * rainfall * renewal * effective_delta
 			var next_food: float = clampf(food[index] + regrowth * (capacity[index] - food[index]), 0.0, capacity[index])
 
 			var neighbor_sum: float = 0.0

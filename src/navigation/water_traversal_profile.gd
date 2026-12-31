@@ -25,6 +25,7 @@ enum BlockedReason {
 	SLOPE_TOO_STEEP,
 	INSUFFICIENT_SWIMMING_CAPACITY,
 	INVALID_TERRAIN,
+	HABITAT_BLOCKED,
 }
 
 var world: WorldGridScript = null
@@ -109,6 +110,8 @@ func get_blocked_reason(
 		return BlockedReason.OUT_OF_BOUNDS
 
 	var index: int = world.index_at(p_grid_x, p_grid_y)
+	if world.is_habitat_blocked(index):
+		return BlockedReason.HABITAT_BLOCKED
 	var terrain_type: int = world.get_terrain(index)
 	if terrain_type == WorldGridScript.TerrainType.OCEAN and OCEAN_IS_BLOCKED:
 		return BlockedReason.OCEAN_BLOCKED
@@ -145,6 +148,8 @@ func blocked_reason_name(p_reason: BlockedReason) -> StringName:
 			return &"insufficient_swimming_capacity"
 		BlockedReason.INVALID_TERRAIN:
 			return &"invalid_terrain"
+		BlockedReason.HABITAT_BLOCKED:
+			return &"habitat_blocked"
 		_:
 			return &"none"
 

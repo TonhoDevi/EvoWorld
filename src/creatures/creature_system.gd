@@ -4,6 +4,7 @@ extends RefCounted
 const CreatureStateScript = preload("res://src/creatures/creature_state.gd")
 const GenomeScript = preload("res://src/evolution/genome.gd")
 const GeneticsSystemScript = preload("res://src/evolution/genetics_system.gd")
+const LineageSystemScript = preload("res://src/evolution/lineage/lineage_system.gd")
 const SensorSystemScript = preload("res://src/evolution/sensor_system.gd")
 const NeuralControllerScript = preload("res://src/evolution/neural_controller.gd")
 const BehaviorControllerScript = preload("res://src/creatures/behavior/creature_behavior_controller.gd")
@@ -12,8 +13,13 @@ const MemoryTypesScript = preload("res://src/creatures/memory/memory_types.gd")
 const TerritorySystemScript = preload("res://src/ecology/territory/territory_system.gd")
 const NavigationFieldSystemScript = preload("res://src/navigation/navigation_field_system.gd")
 const NavigationGridScript = preload("res://src/navigation/navigation_grid.gd")
+const InstinctProfileScript = preload("res://src/creatures/behavior/instincts/instinct_profile.gd")
+const InstinctCatalogScript = preload("res://src/creatures/behavior/instincts/instinct_catalog.gd")
+const InstinctModifiersScript = preload("res://src/creatures/behavior/instincts/instinct_modifiers.gd")
 
 var creatures: Array[CreatureStateScript] = []
+var lineages: LineageSystemScript = LineageSystemScript.new()
+var simulation_step: int = 0
 var next_id: int = 1
 var max_population: int = 180
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -23,6 +29,7 @@ var _neural_controller: NeuralControllerScript = null
 var _behavior_controller: BehaviorControllerScript = null
 var _navigation_fields: NavigationFieldSystemScript = null
 var _last_reproduction_partner: CreatureStateScript = null
+var ecology: InstinctProfileScript = InstinctCatalogScript.neutral()
 var territory_system: TerritorySystemScript = null
 var territory: TerritorySystemScript:
 	get:
@@ -31,6 +38,7 @@ var _mutation_enabled: bool = true
 var birth_count: int = 0
 var death_count: int = 0
 var food_obtained_total: float = 0.0
+var water_obtained_total: float = 0.0
 var _step_snapshot: Array[CreatureStateScript] = []
 var _neural_snapshot: Array[CreatureStateScript] = []
 var _living_snapshot: Array[CreatureStateScript] = []
@@ -60,8 +68,13 @@ const TERRITORY_MAX_UPDATES_PER_BATCH: int = 64
 const DEFAULT_WORLD_WIDTH: float = 48.0
 const DEFAULT_WORLD_HEIGHT: float = 48.0
 const MOVEMENT_ENERGY_COST_PER_GRID_UNIT: float = 0.012
+const MATING_RATE_PER_SECOND: float = 0.42
 const LOCAL_SEPARATION_RADIUS: float = 0.72
 const LOCAL_SEPARATION_WEIGHT: float = 0.42
+const SHORE_RING: Array[Vector2i] = [
+	Vector2i.UP, Vector2i(1, -1), Vector2i.RIGHT, Vector2i(1, 1),
+	Vector2i.DOWN, Vector2i(-1, 1), Vector2i.LEFT, Vector2i(-1, -1),
+]
 
 signal creature_born
 signal creature_died
@@ -98,11 +111,18 @@ func _init(p_seed: int = 1, p_initial_population: int = 45, p_max_population: in
 		territory_system,
 		_navigation_fields
 	)
-	for i in range(maxi(p_initial_population, 0)):
+	for i in range(clampi(p_initial_population, 0, max_population)):
 		_spawn_initial_creature()
+	if p_initial_population == 2 and creatures.size() == 2:
+		_place_founder_pair(null)
 
 func set_mutation_enabled(p_enabled: bool) -> void:
 	_mutation_enabled = p_enabled
+
+func set_life_form(p_life_form: Variant) -> void:
+	ecology = InstinctCatalogScript.for_kind(p_life_form)
+	_sensor_system.perception_scale = ecology.perception_range
+	_behavior_controller.set_ecology(ecology)
 
 func set_profiling_enabled(p_enabled: bool) -> void:
 	profiling_enabled = p_enabled
@@ -172,8 +192,9 @@ func spawn_creature(p_position: Vector2, p_generation: int, p_genome: GenomeScri
 		genome = p_genome.clone()
 
 	var creature: CreatureStateScript = CreatureStateScript.new(next_id, position, genome, p_generation)
+	creature.birth_step = simulation_step
 	creature.wander_angle = _rng.randf_range(-PI, PI)
-	creature.energy = _rng.randf_range(70.0, 100.0)
+	creature.energy = _rng.randf_range(70.0, creature.get_energy_capacity())
 	creature.thirst = _rng.randf_range(0.0, 25.0)
 	creature.hunger = _rng.randf_range(5.0, 20.0)
 	creature.tiredness = _rng.randf_range(5.0, 25.0)
@@ -200,13 +221,71 @@ func spawn_initial_population(p_world: WorldGrid, p_count: int) -> void:
 	creatures.clear()
 	_configure_territory_for_world(p_world, true)
 	next_id = 1
+	simulation_step = 0
+	birth_count = 0
+	death_count = 0
+	food_obtained_total = 0.0
+	water_obtained_total = 0.0
+	_last_reproduction_partner = null
 	_creature_buckets_current = false
 	_bucket_population_count = 0
 	_dead_count_pending = -1
-	for i in range(maxi(p_count, 0)):
+	for i in range(clampi(p_count, 0, max_population)):
 		var position: Vector2 = _find_spawn_position(p_world)
 		spawn_creature(position, 0, null)
 	configure_for_world(p_world)
+	if p_count == 2 and creatures.size() == 2:
+		_place_founder_pair(p_world)
+	lineages.reset(creatures, p_world)
+
+func _place_founder_pair(p_world: WorldGrid) -> void:
+	creatures[1].genome.sex = 1.0 - creatures[0].genome.sex
+	if p_world == null:
+		creatures[1].position = creatures[0].position + Vector2.RIGHT
+		return
+	var grid: NavigationGridScript = _navigation_fields.get_navigation_grid()
+	var center: Vector2i = Vector2i(p_world.width / 2, p_world.height / 2)
+	var best_score: float = -INF
+	var spring: Vector2i = NavigationGridScript.INVALID_CELL
+	var sites: Array[Vector2i] = []
+	# Consecutive shoreline cells share water access and a cardinal land step.
+	for create_spring: bool in [false, true]:
+		for index in range(p_world.terrain.size()):
+			if create_spring:
+				if p_world.get_walkability(index) <= 0.0:
+					continue
+			elif p_world.get_terrain(index) != WorldGrid.TerrainType.FRESH_WATER:
+				continue
+			var source := Vector2i(index % p_world.width, index / p_world.width)
+			for i in range(SHORE_RING.size()):
+				var a: Vector2i = source + SHORE_RING[i - 1]
+				var b: Vector2i = source + SHORE_RING[i]
+				if not p_world.is_walkable_at(a.x, a.y) or not p_world.is_walkable_at(b.x, b.y):
+					continue
+				if minf(p_world.get_capacity_at(a.x, a.y), p_world.get_capacity_at(b.x, b.y)) <= 0.3:
+					continue
+				if not grid.is_step_traversable(a, b):
+					continue
+				var stock: float = minf(
+					p_world.get_food(p_world.index_at(a.x, a.y)),
+					p_world.get_food(p_world.index_at(b.x, b.y))
+				)
+				var score: float = minf(stock, 1.0) - 0.01 * source.distance_to(center)
+				if stock > 0.3:
+					score += 1.0
+				if score > best_score:
+					best_score = score
+					spring = source
+					sites = [a, b]
+		if not sites.is_empty():
+			if create_spring:
+				p_world.set_water_at(spring.x, spring.y, 100.0)
+			for i in range(2):
+				var cell: Vector2i = sites[i]
+				creatures[i].position = Vector2(cell) + Vector2(0.5, 0.5)
+				if p_world.get_food(p_world.index_at(cell.x, cell.y)) <= 0.3:
+					p_world.add_food_at(cell.x, cell.y, 1.0)
+			return
 
 func get_territory_system() -> TerritorySystemScript:
 	return territory_system
@@ -398,11 +477,9 @@ func _step_internal(
 			bucket_rebuild_usec = Time.get_ticks_usec() - checkpoint
 	_step_snapshot.clear()
 	_neural_snapshot.clear()
-	var creature_index: int = 0
-	for creature in creatures:
-		if creature.alive and creature_index % p_batch_count == p_batch_index:
-			_step_snapshot.append(creature)
-		creature_index += 1
+	for creature_index in range(p_batch_index, creatures.size(), p_batch_count):
+		if creatures[creature_index].alive:
+			_step_snapshot.append(creatures[creature_index])
 
 	for creature in _step_snapshot:
 		if not creature.alive:
@@ -440,8 +517,8 @@ func _step_internal(
 			effective_delta * 0.12
 		)
 
-		creature.hunger = minf(creature.hunger + 0.32 * creature.genome.metabolism * effective_delta, 100.0)
-		creature.thirst = minf(creature.thirst + 0.72 * effective_delta, 100.0)
+		creature.hunger = minf(creature.hunger + 0.32 * creature.genome.metabolism * ecology.basal_metabolism * effective_delta, 100.0)
+		creature.thirst = minf(creature.thirst + 0.72 * ecology.water_consumption * effective_delta, 100.0)
 		if profiling_enabled:
 			physiology_usec += Time.get_ticks_usec() - checkpoint
 			checkpoint = Time.get_ticks_usec()
@@ -456,9 +533,9 @@ func _step_internal(
 			target_query_usec += Time.get_ticks_usec() - checkpoint
 			checkpoint = Time.get_ticks_usec()
 		var tiredness_delta: float = (
-			0.18
+			0.18 * ecology.fatigue_rate
 			if not creature.resting
-			else -0.42 * creature.genome.rest_efficiency
+			else -0.42 * creature.genome.rest_efficiency * ecology.rest_recovery
 		) * effective_delta
 		var tiredness_before_rest: float = creature.tiredness
 		creature.tiredness = clampf(creature.tiredness + tiredness_delta, 0.0, 100.0)
@@ -470,7 +547,7 @@ func _step_internal(
 				tiredness_before_rest - creature.tiredness
 			)
 			var maximum_rest: float = maxf(
-				0.42 * creature.genome.rest_efficiency * effective_delta,
+				0.42 * creature.genome.rest_efficiency * ecology.rest_recovery * effective_delta,
 				0.000001
 			)
 			_record_successful_action(
@@ -480,20 +557,16 @@ func _step_internal(
 				restored_rest / maximum_rest
 			)
 
-		var temperature_stress: float = 0.0
-		if creature.body_temperature < 12.0:
-			temperature_stress = (12.0 - creature.body_temperature) / 12.0
-		elif creature.body_temperature > 34.0:
-			temperature_stress = (creature.body_temperature - 34.0) / 12.0
+		var temperature_stress: float = ecology.thermal_stress(creature.body_temperature)
 
 		var disease_load: float = creature.disease_remaining / 60.0
-		creature.anxiety = clampf(
-			creature.anxiety
-			+ (creature.hunger * 0.0008 + creature.thirst * 0.0007 + creature.tiredness * 0.0005 + temperature_stress * 0.004 + disease_load * 0.012) * effective_delta
-			- (0.004 * creature.shelter + 0.003 * (1.0 if creature.resting else 0.0)) * effective_delta,
-			0.0,
-			1.0
+		# Mild needs should settle, not accumulate permanent maximum distress.
+		var stress: float = (
+			creature.hunger * 0.0008 + creature.thirst * 0.0007 + creature.tiredness * 0.0005
+			+ temperature_stress * 0.004 + disease_load * 0.012
+			- 0.004 * creature.shelter - (0.003 if creature.resting else 0.0)
 		)
+		creature.anxiety = clampf(creature.anxiety + (stress - 0.16 * creature.anxiety) * effective_delta, 0.0, 1.0)
 		creature.mood = clampf(
 			1.0
 			- creature.hunger * 0.003
@@ -513,11 +586,12 @@ func _step_internal(
 			disease_usec += Time.get_ticks_usec() - checkpoint
 
 		var energy_cost: float = (
-			0.018
-			+ creature.hunger * 0.00005
+			(0.018 + creature.hunger * 0.00005) * ecology.basal_metabolism
 			+ temperature_stress * 0.006
 			+ disease_load * 0.006
-		) * creature.genome.metabolism * effective_delta
+		) * creature.genome.metabolism * effective_delta * (
+			1.0 + 0.35 * (creature.genome.get_phenotype().body_size - 1.0)
+		)
 		creature.energy = maxf(creature.energy - energy_cost, 0.0)
 
 		creature.neural_update_counter += 1
@@ -595,11 +669,14 @@ func _step_internal(
 			checkpoint = Time.get_ticks_usec()
 		creature.last_movement = direction
 		var previous_position: Vector2 = creature.position
+		var movement_distance: float = 0.0
+		var size_delta: float = creature.genome.get_phenotype().body_size - 1.0
+		var pace: float = InstinctModifiersScript.movement_pace(ecology, creature.current_action)
 		var movement_succeeded: bool = _resolve_safe_movement(
 			creature,
 			p_world,
 			direction,
-			1.15 * creature.genome.speed * effective_delta
+			1.15 * creature.genome.speed * pace * effective_delta * (1.0 - 0.25 * size_delta)
 		)
 		if profiling_enabled:
 			safe_movement_usec += Time.get_ticks_usec() - checkpoint
@@ -608,17 +685,19 @@ func _step_internal(
 			creature.position = _last_safe_movement_position
 			creature.last_movement = _last_safe_movement_direction
 			_move_creature_bucket(creature, previous_position)
-			var movement_distance: float = creature.position.distance_to(
-				previous_position
-			)
-			creature.energy = maxf(
-				creature.energy
-				- MOVEMENT_ENERGY_COST_PER_GRID_UNIT
+			movement_distance = creature.position.distance_to(previous_position)
+			var movement_cost: float = minf(
+				creature.energy,
+				MOVEMENT_ENERGY_COST_PER_GRID_UNIT
 				* movement_distance
 				* _last_safe_movement_energy_factor
-				* creature.genome.metabolism,
-				0.0
+				* creature.genome.metabolism
+				* ecology.movement_cost
+				* (1.0 + 0.60 * size_delta)
 			)
+			creature.energy -= movement_cost
+			creature.movement_energy += movement_cost
+			creature.distance_travelled += movement_distance
 		else:
 			creature.wander_angle = (
 				creature.wander_angle + PI
@@ -628,7 +707,7 @@ func _step_internal(
 		_behavior_controller.note_movement_result(
 			creature,
 			p_world,
-			creature.position.distance_to(previous_position),
+			movement_distance,
 			_last_safe_movement_blocked_reason,
 			effective_delta
 		)
@@ -660,13 +739,15 @@ func _step_internal(
 					creature.thirst - 12.0 * effective_delta,
 					0.0
 				)
-				if creature.thirst < thirst_before_drink:
+				var hydrated: float = thirst_before_drink - creature.thirst
+				if hydrated > 0.0:
+					creature.water_obtained += hydrated
+					water_obtained_total += hydrated
 					_record_successful_action(
 						creature,
 						MemoryTypesScript.MemoryKind.WATER,
 						creature.position,
-						(thirst_before_drink - creature.thirst)
-							/ maxf(12.0 * effective_delta, 0.000001)
+						hydrated / maxf(12.0 * effective_delta, 0.000001)
 					)
 			else:
 				_behavior_controller.complete_failed_action(creature)
@@ -680,7 +761,9 @@ func _step_internal(
 				0.48 * effective_delta
 			)
 			if consumed > 0.0:
-				creature.energy = minf(creature.energy + consumed * 8.0, 100.0)
+				var capacity: float = creature.get_energy_capacity()
+				if creature.energy < capacity:
+					creature.energy = minf(creature.energy + consumed * 8.0, capacity)
 				creature.hunger = maxf(creature.hunger - consumed * 12.0, 0.0)
 				creature.food_obtained += consumed
 				food_obtained_total += consumed
@@ -738,6 +821,7 @@ func _step_internal(
 			territory_system.remove_owner(creature.id)
 			death_count += 1
 			_dead_count_pending = maxi(_dead_count_pending, 0) + 1
+			lineages.record_death(creature, p_world, simulation_step)
 			creature_died.emit()
 		if profiling_enabled:
 			movement_reproduction_usec += Time.get_ticks_usec() - checkpoint
@@ -823,6 +907,21 @@ func _get_creature_bucket_index(p_position: Vector2) -> int:
 		_bucket_rows - 1
 	)
 	return bucket_y * _bucket_columns + bucket_x
+
+func relocate(world: WorldGrid, member_id: int, cell: Vector2i) -> bool:
+	if world == null or not world.is_walkable_at(cell.x, cell.y):
+		return false
+	for member in creatures:
+		if member.id == member_id and member.alive:
+			var previous: Vector2 = member.position
+			member.position = Vector2(cell) + Vector2(0.5, 0.5)
+			if _creature_buckets_current:
+				_move_creature_bucket(member, previous)
+			member.behavior_reevaluation_remaining = 0.0
+			member.navigation_trace.clear()
+			member.last_movement = Vector2.ZERO
+			return true
+	return false
 
 func _move_creature_bucket(p_creature: CreatureStateScript, p_previous_position: Vector2) -> void:
 	var previous_index: int = p_creature.spatial_bucket_index
@@ -1275,16 +1374,19 @@ func try_reproduce(
 		return null
 	if p_parent.age < 10.0 or p_parent.energy < 75.0 or p_parent.thirst >= 45.0 or p_parent.hunger >= 45.0 or p_parent.tiredness >= 55.0:
 		return null
+	var bucket: int = p_parent.spatial_bucket_index
+	if bucket < 0 or bucket >= _bucket_count or not _creature_buckets[bucket].has(p_parent):
+		return null
 
 	var partner: CreatureStateScript = null
 	if not forced:
 		partner = _find_partner_for_reproduction(p_parent, p_partner_id)
 		if partner == null:
 			return null
-
-	var chance: float = 0.028 * maxf(delta, 0.0)
-	if not forced and _rng.randf() >= chance:
-		return null
+		lineages.record_encounter(p_parent, partner)
+		var chance: float = minf(1.0, MATING_RATE_PER_SECOND * maxf(delta, 0.0) * lineages.compatibility(p_parent, partner))
+		if _rng.randf() >= chance:
+			return null
 
 	var child_position: Vector2 = Vector2.ZERO
 	for attempt in range(12):
@@ -1330,7 +1432,13 @@ func try_reproduce(
 		child.thirst = 10.0
 		child.hunger = 20.0
 		child.tiredness = 18.0
+		child.parent_a_id = p_parent.id
+		child.parent_b_id = partner.id if partner != null else -1
+		p_parent.offspring_count += 1
+		if partner != null:
+			partner.offspring_count += 1
 		birth_count += 1
+		lineages.record_birth(child, p_parent, partner, p_world, simulation_step)
 		_record_successful_action(
 			p_parent,
 			MemoryTypesScript.MemoryKind.MATE,

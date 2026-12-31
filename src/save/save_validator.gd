@@ -4,12 +4,14 @@ extends RefCounted
 const SaveConfigScript = preload("res://src/config/save_config.gd")
 const SaveMigratorScript = preload("res://src/save/save_migrator.gd")
 const SimulationCoreScript = preload("res://src/core/simulation_core.gd")
+const LineageSystemScript = preload("res://src/evolution/lineage/lineage_system.gd")
 const PhenotypeScript = preload("res://src/evolution/phenotype/phenotype.gd")
 const BehaviorTypesScript = preload("res://src/creatures/behavior/behavior_types.gd")
 const MemoryTypesScript = preload("res://src/creatures/memory/memory_types.gd")
 const MemoryStoreScript = preload("res://src/creatures/memory/memory_store.gd")
 const MemoryRecordScript = preload("res://src/creatures/memory/memory_record.gd")
 const TerritorySystemScript = preload("res://src/ecology/territory/territory_system.gd")
+const LifeFormScript = preload("res://src/creatures/life_form.gd")
 
 var last_error: String = ""
 
@@ -26,7 +28,7 @@ func validate(p_data: Dictionary) -> bool:
 		return false
 
 	var candidate: Dictionary = p_data
-	var detected: int = _detected_version(candidate)
+	var detected: int = SaveConfigScript.detected_version(candidate)
 	if detected < 0:
 		last_error = "invalid_save_version"
 		return false
@@ -62,6 +64,13 @@ func validate(p_data: Dictionary) -> bool:
 	if _variant_int(candidate["step_count"], -1) < 0:
 		last_error = "invalid_step_count"
 		return false
+	if not candidate.has("life_form") or str(candidate["life_form"]) not in [
+		"mammal",
+		"reptile",
+		"bird",
+	]:
+		last_error = "invalid_life_form"
+		return false
 	if (
 		not candidate.has("creature_batch_index")
 		or not _is_integer(candidate["creature_batch_index"])
@@ -81,7 +90,10 @@ func validate(p_data: Dictionary) -> bool:
 	if not candidate.has("creatures") or typeof(candidate["creatures"]) != TYPE_DICTIONARY:
 		last_error = "missing_creature_state"
 		return false
-	if not _validate_creatures(candidate["creatures"], candidate["world"]):
+	var latest_step: int = int(candidate["step_count"])
+	if int(candidate["creature_batch_index"]) > 0:
+		latest_step += 1
+	if not _validate_creatures(candidate["creatures"], candidate["world"], latest_step):
 		return false
 
 	if not candidate.has("clock") or typeof(candidate["clock"]) != TYPE_DICTIONARY:
@@ -123,13 +135,6 @@ func _is_evoworld_save(p_data: Dictionary) -> bool:
 	if p_data.has("format") and str(p_data["format"]).begins_with("evoworld"):
 		return true
 	return p_data.has("world") or p_data.has("creatures") or p_data.has("rng_state")
-
-func _detected_version(p_data: Dictionary) -> int:
-	if p_data.has("version"):
-		return _variant_int(p_data["version"], -1)
-	if p_data.has("format_version"):
-		return _variant_int(p_data["format_version"], -1)
-	return 0
 
 func _validate_plain_data(p_value: Variant) -> bool:
 	match typeof(p_value):
@@ -271,8 +276,8 @@ func _validate_previous_land_terrain(
 			return false
 	return true
 
-func _validate_creatures(p_system: Dictionary, p_world: Dictionary) -> bool:
-	for key in ["next_id", "max_population", "rng", "genetics", "mutation_enabled", "birth_count", "death_count", "food_obtained_total", "sensor_cache", "territory", "creatures"]:
+func _validate_creatures(p_system: Dictionary, p_world: Dictionary, p_latest_step: int) -> bool:
+	for key in ["next_id", "max_population", "rng", "genetics", "mutation_enabled", "birth_count", "death_count", "food_obtained_total", "sensor_cache", "territory", "lineages", "creatures"]:
 		if not p_system.has(key):
 			last_error = "creatures_missing_" + str(key)
 			return false
@@ -335,6 +340,14 @@ func _validate_creatures(p_system: Dictionary, p_world: Dictionary) -> bool:
 	if creatures.size() > max_population:
 		last_error = "creature_population_exceeds_limit"
 		return false
+	if (
+		not p_system["lineages"] is Dictionary
+		or not p_system["lineages"].has("schema_version")
+		or not LineageSystemScript.validate_state(p_system["lineages"])
+	):
+		last_error = "invalid_lineage_state"
+		return false
+	var lineages: Dictionary = p_system["lineages"]
 
 	var width: int = _variant_int(p_world["width"], 48)
 	var height: int = _variant_int(p_world["height"], 48)
@@ -346,6 +359,8 @@ func _validate_creatures(p_system: Dictionary, p_world: Dictionary) -> bool:
 			return false
 		var creature_data: Dictionary = creature
 		if not _validate_creature(creature_data, width, height):
+			return false
+		if not _validate_life_state(creature_data, lineages, p_latest_step):
 			return false
 		var creature_id: int = _variant_int(creature_data["id"], -1)
 		if creature_alive_by_id.has(creature_id):
@@ -363,6 +378,41 @@ func _validate_creatures(p_system: Dictionary, p_world: Dictionary) -> bool:
 		creature_alive_by_id
 	):
 		return false
+	return true
+
+func _validate_life_state(p_creature: Dictionary, p_lineages: Dictionary, p_latest_step: int) -> bool:
+	for key: String in [
+		"parent_a_id", "parent_b_id", "founder_id", "lineage_id", "branch_id",
+		"birth_step", "offspring_count",
+	]:
+		if not _is_integer(p_creature.get(key)):
+			last_error = "invalid_creature_" + key
+			return false
+	var id: int = int(p_creature["id"])
+	# IDs increase monotonically; a parent may already have died and left the array.
+	var parent_a: int = int(p_creature["parent_a_id"])
+	var parent_b: int = int(p_creature["parent_b_id"])
+	if (
+		parent_a < -1 or parent_a >= id or parent_b < -1 or parent_b >= id
+		or (parent_b >= 0 and (parent_a < 0 or parent_a == parent_b))
+		or p_creature["founder_id"] < 0 or p_creature["founder_id"] > id
+		or p_creature["birth_step"] < 0 or p_creature["birth_step"] > p_latest_step
+		or not p_creature.get("ancestry_incomplete") is bool
+		or (p_creature["ancestry_incomplete"] and not p_lineages["ancestry_incomplete"])
+	):
+		last_error = "invalid_creature_ancestry"
+		return false
+	for key: String in ["lineage_id", "branch_id"]:
+		if p_creature[key] < LineageSystemScript.ROOT or p_creature[key] > p_lineages["branches"].size():
+			last_error = "invalid_creature_" + key
+			return false
+	if not _validate_float_value(p_creature.get("ancestral_distance"), 0.0, 1.0):
+		last_error = "invalid_creature_ancestral_distance"
+		return false
+	for key: String in ["water_obtained", "movement_energy", "distance_travelled", "offspring_count"]:
+		if not _validate_float_value(p_creature.get(key), 0.0, 1_000_000_000.0):
+			last_error = "invalid_creature_" + key
+			return false
 	return true
 
 func _validate_sensor_cache(

@@ -24,6 +24,7 @@ func _run() -> void:
 		return
 
 	var runner: ExperimentRunnerScript = ExperimentRunnerScript.new()
+	var capacity: int = maxi(DEFAULT_MAX_POPULATION, _initial_population)
 	var report: Dictionary = runner.run_cohort(
 		_seeds,
 		_steps,
@@ -31,7 +32,7 @@ func _run() -> void:
 		DEFAULT_WORLD_WIDTH,
 		DEFAULT_WORLD_HEIGHT,
 		DEFAULT_PRESET,
-		DEFAULT_MAX_POPULATION,
+		capacity,
 		DEFAULT_DAY_DURATION
 	)
 
@@ -44,7 +45,7 @@ func _run() -> void:
 			DEFAULT_WORLD_WIDTH,
 			DEFAULT_WORLD_HEIGHT,
 			DEFAULT_PRESET,
-			DEFAULT_MAX_POPULATION,
+			capacity,
 		]
 	)
 
@@ -74,6 +75,18 @@ func _run() -> void:
 			baseline.get("living_descendant_count", 0),
 		]
 		print(seed_line)
+		for record: Dictionary in [evolved, baseline]:
+			var discoveries: Dictionary = record.lineages
+			var first_step: int = -1
+			var confirmed: int = 0
+			for row: Dictionary in discoveries.branches:
+				if row.parent_id != 0 and first_step < 0:
+					first_step = int(row.step)
+				if row.confirmed_step >= 0:
+					confirmed += 1
+			print("LINEAGES seed=%d mutation=%s candidates=%d first_step=%d confirmed=%d" % [
+				record.seed, record.mutation_enabled, discoveries.branches.size() - 1, first_step, confirmed,
+			])
 
 	var summary: Dictionary = report["summary"]
 	var evolved_means: Dictionary = summary["evolved_means"]
@@ -110,7 +123,7 @@ func _run() -> void:
 	quit(0)
 
 func _parse_arguments() -> bool:
-	var args: PackedStringArray = OS.get_cmdline_args()
+	var args: PackedStringArray = OS.get_cmdline_user_args()
 	var i: int = 0
 	while i < args.size():
 		var argument: String = str(args[i])
@@ -142,6 +155,10 @@ func _parse_arguments() -> bool:
 			i += 1
 			_output_directory = str(args[i]).strip_edges()
 		i += 1
+	if _initial_population > 1000:
+		push_error("Population exceeds the supported limit of 1000.")
+		quit(2)
+		return false
 	return true
 
 func _parse_seeds(p_text: String) -> Array[int]:

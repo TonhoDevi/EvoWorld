@@ -2,6 +2,7 @@ extends SceneTree
 
 const TerrainGeneratorScript = preload("res://src/world/terrain_generator.gd")
 const WorldGridScript = preload("res://src/world/world_grid.gd")
+const Biome = preload("res://src/world/biomes/biome_classifier.gd").BiomeType
 
 var _passed: int = 0
 var _failures: int = 0
@@ -11,6 +12,7 @@ func _initialize() -> void:
 	var tests: Array[String] = [
 		"test_same_seed_repeats_domain_fields",
 		"test_medium_relief_and_accessors_are_measurable",
+		"test_island_coast_and_biome_regions",
 		"test_height_edits_recompute_only_dirty_neighborhood",
 		"test_invalid_edits_are_atomic",
 		"test_finite_bounds_and_repeat_application",
@@ -187,6 +189,78 @@ func test_medium_relief_and_accessors_are_measurable() -> bool:
 		]
 	)
 	return true
+
+func test_island_coast_and_biome_regions() -> bool:
+	var world := WorldGridScript.new(48, 48, 4242, "temperate")
+	var west_coast: Dictionary = {}
+	var peak: float = -INF
+	var valley: float = INF
+	var regions: Array[int] = []
+	regions.resize(Biome.size())
+	var wetlands_are_water: bool = true
+	var marsh_is_land: bool = true
+	for y in range(world.height):
+		var coastline_found: bool = false
+		for x in range(world.width):
+			var i: int = world.index_at(x, y)
+			if world.terrain[i] == WorldGridScript.TerrainType.OCEAN:
+				continue
+			if not coastline_found:
+				west_coast[x] = true
+				coastline_found = true
+			var biome: int = world.biome_ids[i]
+			regions[biome] += 1
+			if (biome == Biome.WETLAND) != (world.water[i] > 0.0):
+				wetlands_are_water = false
+			if biome == Biome.MARSH and (world.walkability[i] <= 0.0 or world.capacity[i] <= 0.0):
+				marsh_is_land = false
+			if world.terrain[i] in [WorldGridScript.TerrainType.BEACH, WorldGridScript.TerrainType.FRESH_WATER]:
+				continue
+			peak = maxf(peak, world.height_field[i])
+			valley = minf(valley, world.height_field[i])
+	_expect_true(west_coast.size() >= 8, "coast follows the island instead of a square margin")
+	_expect_true(peak >= 0.80 and valley <= 0.05, "inland relief spans valleys and summits")
+	_expect_true(wetlands_are_water and regions[Biome.WETLAND] > 0, "lakes stay wetland")
+	_expect_true(marsh_is_land, "marsh is walkable productive land, not standing water")
+	for biome: int in [Biome.SAVANNA, Biome.ALPINE, Biome.MARSH]:
+		_expect_true(regions[biome] >= 20, "biome %d forms a visible region" % biome)
+	_expect_true(_has_connected_shore(world), "all dry cells connect to a drinkable shore")
+	print("ISLAND_4242 valley=%.4f peak=%.4f biomes=%s" % [valley, peak, regions])
+	return true
+
+func _has_connected_shore(p_world: WorldGridScript) -> bool:
+	var dry_count: int = 0
+	var banks: Array[int] = []
+	var steps: Array[int] = [-1, 1, -p_world.width, p_world.width]
+	for i in range(p_world.terrain.size()):
+		if p_world.terrain[i] == WorldGridScript.TerrainType.OCEAN:
+			continue
+		var x: int = i % p_world.width
+		var y: int = i / p_world.width
+		if mini(mini(x, y), mini(p_world.width - 1 - x, p_world.height - 1 - y)) < p_world.ocean_margin:
+			return false
+		if p_world.terrain[i] == WorldGridScript.TerrainType.FRESH_WATER:
+			continue
+		dry_count += 1
+		if p_world.walkability[i] <= 0.0:
+			return false
+		for step: int in steps:
+			if p_world.water[i + step] > 0.0:
+				banks.append(i)
+				break
+	if banks.size() < 2:
+		return false
+	var pending: Array[int] = [banks[0]]
+	var visited: Dictionary = {}
+	while not pending.is_empty():
+		var i: int = pending.pop_back()
+		if visited.has(i):
+			continue
+		visited[i] = true
+		for step: int in steps:
+			if p_world.walkability[i + step] > 0.0:
+				pending.append(i + step)
+	return visited.size() == dry_count
 
 func test_height_edits_recompute_only_dirty_neighborhood() -> bool:
 	var world: WorldGridScript = _flat_world()
@@ -379,6 +453,7 @@ func test_height_edits_preserve_water_and_reject_ocean() -> bool:
 func test_200_seed_domain_sweep() -> bool:
 	var failures: int = 0
 	var distinct_maps: Dictionary = {}
+	var coastlines: Dictionary = {}
 	var minimum_height_range: float = INF
 	for seed in range(10000, 10200):
 		var world_one: WorldGridScript = WorldGridScript.new(
@@ -405,6 +480,7 @@ func test_200_seed_domain_sweep() -> bool:
 		var minimum: float = INF
 		var maximum: float = -INF
 		var finite_fields: bool = true
+		var coast: int = 0
 		for index in range(world_one.terrain.size()):
 			var altitude: float = world_one.height_field[index]
 			var slope_value: float = world_one.slope[index]
@@ -419,12 +495,16 @@ func test_200_seed_domain_sweep() -> bool:
 			if world_one.terrain[index] != WorldGridScript.TerrainType.OCEAN:
 				minimum = minf(minimum, altitude)
 				maximum = maxf(maximum, altitude)
-		if not finite_fields or maximum - minimum <= 0.0:
+				coast = (coast * 7919 + index) & 0x7FFFFFFF
+		if not finite_fields or maximum - minimum <= 0.0 or not _has_connected_shore(world_one):
+			print("Invalid terrain or isolated land at seed %d" % seed)
 			failures += 1
+		coastlines[coast] = true
 		minimum_height_range = minf(minimum_height_range, maximum - minimum)
 		distinct_maps[_domain_fingerprint(world_one)] = true
 
 	_expect_equal(failures, 0, "200-seed domain sweep has zero failures")
+	_expect_equal(coastlines.size(), 200, "coast shape varies independently of elevation")
 	_expect_equal(
 		distinct_maps.size(),
 		200,
@@ -435,8 +515,8 @@ func test_200_seed_domain_sweep() -> bool:
 		"every swept seed retains measurable medium relief"
 	)
 	print(
-		"TERRAIN_DOMAIN_200_SEED_SWEEP seeds=200 failures=%d distinct_maps=%d minimum_height_range=%.4f"
-		% [failures, distinct_maps.size(), minimum_height_range]
+		"TERRAIN_DOMAIN_200_SEED_SWEEP seeds=200 failures=%d distinct_maps=%d minimum_height_range=%.4f digest=%d"
+		% [failures, distinct_maps.size(), minimum_height_range, hash(distinct_maps.keys())]
 	)
 	return true
 

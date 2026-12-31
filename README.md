@@ -1,9 +1,16 @@
 # EvoWorld
 
-EvoWorld é um laboratório 3D low-poly de era PS2 onde criaturas herbívoras
+EvoWorld é um laboratório de ilhas 3D low-poly onde criaturas herbívoras
 autônomas sobrevivem, buscam recursos, descansam, reproduzem-se e evoluem por
 neuroevolução. O projeto usa Godot 4.8, GDScript tipado e mantém a simulação
 determinística separada da visualização e da interface.
+
+![Ilha temperada na seed 4242](docs/screenshots/island-4242.png)
+
+Para explorar a ilha da imagem, crie **um mundo novo**, seed `4242`, `48×48`,
+45 criaturas, preset temperado. Use `P` para observar sem HUD, a roda para
+aproximar e o botão direito para girar. Experimente `777` para outra costa.
+O gerador mudou: carregar um save preserva o mapa salvo, não regenera a ilha.
 
 ## Requisitos
 
@@ -37,6 +44,10 @@ Para iniciar diretamente o projeto:
 - Roda do mouse: aproxima ou afasta.
 - `WASD` ou setas: pan da câmera.
 - `R` ou `Home`: reinicia a câmera.
+- `T`: abre a árvore, o diário e os objetivos de **A Primeira Divergência**.
+- `P`: entra ou sai do modo foto, pausando o relógio enquanto estiver ativo.
+- `Intervenções +`: chuva ou seca global por 30 s, ou realocação da seleção.
+- `Editar mundo`: congela as criaturas, acumula pinceladas e oferece Aplicar/Cancelar.
 - Botão `Select`: seleciona e acompanha uma criatura.
 - Botão `Water`: alterna água na célula clicada.
 - Botão `Food`: adiciona alimento na célula clicada.
@@ -52,10 +63,10 @@ Lab usa a mesma regra e restaura jogo correndo ou pausado conforme o estado real
 
 ## Testes e validações
 
-Execute a validação integrada:
+Execute a validação integrada (benchmark opcional, não incluído por padrão):
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/test_runner.gd -- --gate-benchmark
+& "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --headless --path . --script res://tests/test_runner.gd
 ```
 
 Execute os suites focados:
@@ -89,6 +100,7 @@ Perfil de frame da cena real com 1000 criaturas:
 & "$env:LOCALAPPDATA\Programs\Godot\v4.8-stable\Godot_v4.8-stable_win64.exe" --path . --rendering-driver opengl3 --disable-vsync --max-fps 0 --script res://tools/run_frame_profile.gd -- --population 1000 --warmup 60 --frames 300 --budget-ms 16.67
 ```
 
+Os números de desempenho abaixo são **anteriores às ilhas e sombras novas**.
 Após as correções de determinismo e save, três runs finais OpenGL3 em 30/12/2026
 registraram p95 de 7,328 ms, 7,248 ms e 9,375 ms. Os p99 foram 10,033 ms,
 9,257 ms e 25,405 ms, com 78 draw calls, até 87.466 primitivos e 1000
@@ -126,7 +138,7 @@ Abra o projeto em modo headless:
 - O MVP possui uma espécie herbívora.
 - A neuroevolução não garante comportamento emergente ou melhoria.
 - A aceleração máxima disponível é 4×; não há garantia de um modo 100×.
-- A visualização 3D PS2 low-poly usa instancing, culling e LOD; 1000 criaturas simuladas não
+- A visualização 3D low-poly usa instancing, culling e LOD; 1000 criaturas simuladas não
   implicam 1000 rigs individuais.
 - O benchmark headless não mede GPU; o perfil OpenGL3 é o gate visual local.
 - A experimentação inicial serve para validar mecânicas e reprodutibilidade,
@@ -156,7 +168,9 @@ no zoom global e 32 no próximo para a carga de 1000 criaturas.
 - Oceano infranqueável ao redor da ilha.
 - Faixa de praia entre oceano e terra.
 - Lagos interiores de água doce.
-- Biomas de gramado, floresta e área seca.
+- Quatorze classificações de habitat: campo, floresta temperada, alagado,
+  planalto rochoso, semiárido, frio, savana, alpino, brejo, tundra, taiga,
+  pântano, deserto pedregoso e costa tropical. Nem todas ocorrem em toda ilha.
 - Alimento com renovação específica por bioma.
 - Campo contínuo de alimento com capacidade e difusão entre células.
 - Pulsos locais de alimento distribuídos pelo gerador reprodutível.
@@ -164,6 +178,13 @@ no zoom global e 32 no próximo para a carga de 1000 criaturas.
 - Relevo mecânico autoritativo: a mesma altura dirige malha, picking, slope,
   navegação, comandos de terreno e save.
 - Flow fields e margens de água evitam rota direta para o centro de lagos.
+- Troncos e rochas visíveis bloqueiam navegação. Grama, flores e juncos baixos
+  continuam atravessáveis.
+- O cenário inicial pode usar mamífero, réptil ou ave como forma de vida do
+  mundo. A escolha é visual, herdada e persistida por mundo; não muda as
+  vantagens biológicas.
+- No close-up, um rig articulado substitui temporariamente o MultiMesh. Ele
+  expressa a decisão existente por respiração, cabeça, corpo, cauda e patas.
 
 ## Fisiologia atual
 
@@ -177,7 +198,9 @@ no zoom global e 32 no próximo para a carga de 1000 criaturas.
 - Água rasa com lentidão/custo; água profunda limitada pela aptidão genética.
 - Neural Lab pausado com Utility AI, memória e herança apresentadas separadamente.
 
-O save atual é v5. Saves v4 migram aptidão de natação para `0` por segurança e
+O save atual é v7. A migração `6→7` registra a forma de vida; saves anteriores
+usam mamífero. De v5 para v6, a ancestralidade ausente é marcada como
+incompleta. Saves v4 migram aptidão de natação para `0` por segurança e
 invalidam alvos de água antigos que apontavam para o centro dos lagos.
 
 ## Reutilização MIT

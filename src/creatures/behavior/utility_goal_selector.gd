@@ -13,6 +13,7 @@ const TARGET_AVOIDANCE_PENALTY: float = 0.10
 const SHELTER_FAMILIARITY_SUPPORT: float = 0.08
 const EXPLORE_FAMILIARITY_SUPPORT: float = 0.06
 const EXPLORE_HOME_SUPPORT: float = 0.04
+const MINIMUM_ACTIVE_SCORE: float = 0.13
 
 var hysteresis_bonus: float = DEFAULT_HYSTERESIS_BONUS
 var emergency_interrupts_commit: bool = true
@@ -299,7 +300,7 @@ func _best_goal_id(p_use_hysteresis: bool, p_current_goal_id: int) -> int:
 	for goal_id in range(1, BehaviorTypesScript.GOAL_COUNT):
 		var entry: GoalScoredScript = _scores[goal_id]
 		var candidate_score: float = entry.score if p_use_hysteresis else entry.raw_score
-		if candidate_score <= 0.0:
+		if candidate_score < MINIMUM_ACTIVE_SCORE:
 			continue
 		var is_better: bool = candidate_score > best_score + SCORE_EPSILON
 		if absf(candidate_score - best_score) <= SCORE_EPSILON:

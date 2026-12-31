@@ -1,0 +1,182 @@
+extends RefCounted
+
+const SCHEMA: String = "evoworld.neural_lab_snapshot"
+const SCHEMA_VERSION: int = 1
+const NO_OBSERVATION: String = "no observation"
+const NOT_IMPLEMENTED: String = "not yet implemented"
+
+const SENSOR_DEFINITIONS: Array[Dictionary] = [
+	{
+		"index": 0,
+		"id": "energy",
+		"label": "Energy",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Available energy fraction; 1 means full.",
+	},
+	{
+		"index": 1,
+		"id": "hunger",
+		"label": "Hunger",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Hunger pressure; 1 means the strongest hunger.",
+	},
+	{
+		"index": 2,
+		"id": "thirst",
+		"label": "Thirst",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Thirst pressure; 1 means the strongest thirst.",
+	},
+	{
+		"index": 3,
+		"id": "tiredness",
+		"label": "Tiredness",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Fatigue pressure; 1 means fully tired.",
+	},
+	{
+		"index": 4,
+		"id": "mood",
+		"label": "Mood",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Current mood; 1 is positive and 0 is negative.",
+	},
+	{
+		"index": 5,
+		"id": "anxiety",
+		"label": "Anxiety",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Current anxiety; 1 is the strongest anxiety.",
+	},
+	{
+		"index": 6,
+		"id": "disease",
+		"label": "Disease",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Remaining disease duration normalized to 60 simulation seconds.",
+	},
+	{
+		"index": 7,
+		"id": "age_fraction",
+		"label": "Age fraction",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Age divided by the inherited target lifespan.",
+	},
+	{
+		"index": 8,
+		"id": "food_dir_x",
+		"label": "Food direction X",
+		"range": [-1.0, 1.0],
+		"range_text": "-1..1",
+		"description": "Horizontal direction toward the nearest sensed food.",
+	},
+	{
+		"index": 9,
+		"id": "food_dir_y",
+		"label": "Food direction Y",
+		"range": [-1.0, 1.0],
+		"range_text": "-1..1",
+		"description": "Vertical direction toward the nearest sensed food.",
+	},
+	{
+		"index": 10,
+		"id": "food_proximity",
+		"label": "Food proximity",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Food closeness within perception radius; 1 is at the target.",
+	},
+	{
+		"index": 11,
+		"id": "water_dir_x",
+		"label": "Water direction X",
+		"range": [-1.0, 1.0],
+		"range_text": "-1..1",
+		"description": "Horizontal direction toward the nearest sensed water.",
+	},
+	{
+		"index": 12,
+		"id": "water_dir_y",
+		"label": "Water direction Y",
+		"range": [-1.0, 1.0],
+		"range_text": "-1..1",
+		"description": "Vertical direction toward the nearest sensed water.",
+	},
+	{
+		"index": 13,
+		"id": "water_proximity",
+		"label": "Water proximity",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Water closeness within perception radius; 1 is at the target.",
+	},
+	{
+		"index": 14,
+		"id": "shelter",
+		"label": "Shelter",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Current shelter amount; 1 is fully sheltered.",
+	},
+	{
+		"index": 15,
+		"id": "partner",
+		"label": "Partner",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"description": "Partner presence flag; 1 means a partner is assigned.",
+	},
+]
+
+const OUTPUT_DEFINITIONS: Array[Dictionary] = [
+	{
+		"index": 0,
+		"id": "movement_x",
+		"label": "Movement X",
+		"range": [-1.0, 1.0],
+		"range_text": "-1..1",
+		"mechanics_status": "active in movement mechanics (action-dependent)",
+	},
+	{
+		"index": 1,
+		"id": "movement_y",
+		"label": "Movement Y",
+		"range": [-1.0, 1.0],
+		"range_text": "-1..1",
+		"mechanics_status": "active in movement mechanics (action-dependent)",
+	},
+	{
+		"index": 2,
+		"id": "rest_modulation",
+		"label": "Rest modulation",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"mechanics_status": "computed / not yet active",
+	},
+	{
+		"index": 3,
+		"id": "social_modulation",
+		"label": "Social modulation",
+		"range": [0.0, 1.0],
+		"range_text": "0..1",
+		"mechanics_status": "computed / not yet active",
+	},
+]
+
+const GENOTYPE_DEFINITIONS: Array[Dictionary] = [
+	{"id": "speed", "label": "Speed multiplier"},
+	{"id": "metabolism", "label": "Metabolism multiplier"},
+	{"id": "perception", "label": "Perception multiplier"},
+	{"id": "lifespan", "label": "Target lifespan"},
+	{"id": "disease_resistance", "label": "Disease resistance multiplier"},
+	{"id": "rest_efficiency", "label": "Rest efficiency multiplier"},
+	{"id": "swimming_capacity", "label": "Swimming capacity"},
+]

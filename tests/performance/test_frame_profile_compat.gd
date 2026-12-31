@@ -55,9 +55,12 @@ func _test_explicit_zoom_profile() -> void:
 		"--gate",
 	])
 	var output: String = str(result.get("output", ""))
+	# The founder pair now spawns together near the centre, inside the zoomed view.
 	_check(
-		int(result.get("exit_code", -1)) == 0,
-		"explicit zoom profile exits successfully"
+		int(result.get("exit_code", -1)) == 1
+		and output.contains("render_submitted_instances=2 ")
+		and output.contains("reason=render_backend_unavailable"),
+		"visible founder pair requires a real renderer for the gated zoom profile"
 	)
 	_check(
 		output.contains("FRAME_PROFILE_ZOOM ")

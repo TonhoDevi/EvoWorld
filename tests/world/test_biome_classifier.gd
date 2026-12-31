@@ -27,7 +27,7 @@ func _check(p_condition: bool, p_label: String) -> void:
 
 func _test_typed_definitions() -> void:
 	var definitions: Array[BiomeDefinitionScript] = BiomeClassifierScript.get_all_definitions()
-	_check(definitions.size() == 6, "all six biome definitions are registered")
+	_check(definitions.size() == 14, "all fourteen biome definitions are registered")
 
 	var expected: Array = [
 		[BiomeClassifierScript.BiomeType.TEMPERATE_FOREST, &"temperate_forest", "Temperate Forest", 1.35, 1.50, 1.25],
@@ -36,6 +36,14 @@ func _test_typed_definitions() -> void:
 		[BiomeClassifierScript.BiomeType.ROCKY_HIGHLANDS, &"rocky_highlands", "Rocky Highlands", 0.45, 0.30, 1.10],
 		[BiomeClassifierScript.BiomeType.SEMIARID, &"semiarid", "Semiarid", 0.50, 0.40, 0.35],
 		[BiomeClassifierScript.BiomeType.COLD, &"cold", "Cold", 0.55, 0.35, 0.75],
+		[BiomeClassifierScript.BiomeType.SAVANNA, &"savanna", "Savanna", 0.85, 0.80, 0.45],
+		[BiomeClassifierScript.BiomeType.ALPINE, &"alpine", "Alpine", 0.40, 0.35, 0.85],
+		[BiomeClassifierScript.BiomeType.MARSH, &"marsh", "Marsh", 1.15, 1.40, 0.75],
+		[BiomeClassifierScript.BiomeType.TUNDRA, &"tundra", "Tundra", 0.28, 0.22, 0.90],
+		[BiomeClassifierScript.BiomeType.TAIGA, &"taiga", "Taiga", 0.72, 1.10, 1.20],
+		[BiomeClassifierScript.BiomeType.SWAMP, &"swamp", "Swamp", 1.22, 1.48, 0.62],
+		[BiomeClassifierScript.BiomeType.STONY_DESERT, &"stony_desert", "Stony Desert", 0.30, 0.18, 0.25],
+		[BiomeClassifierScript.BiomeType.TROPICAL_COAST, &"tropical_coast", "Tropical Coast", 1.08, 1.22, 0.72],
 	]
 	var ids: Dictionary = {}
 	var keys: Dictionary = {}
@@ -44,7 +52,7 @@ func _test_typed_definitions() -> void:
 		var row: Array = expected[i] as Array
 		var definition: BiomeDefinitionScript = definitions[i]
 		_check(definition.is_valid(), "%s definition is valid" % String(row[1]))
-		_check(definition.id == int(row[0]), "%s definition id is stable" % String(row[1]))
+		_check(definition.id == int(row[0]) and definition.id == i, "%s definition id is stable" % String(row[1]))
 		_check(definition.key == StringName(row[1]), "%s definition key is stable" % String(row[1]))
 		_check(definition.display_name == String(row[2]), "%s display name is stable" % String(row[1]))
 		_check(
@@ -62,8 +70,8 @@ func _test_typed_definitions() -> void:
 		ids[definition.id] = true
 		keys[definition.key] = true
 
-	_check(ids.size() == 6, "biome definition ids are unique")
-	_check(keys.size() == 6, "biome definition keys are unique")
+	_check(ids.size() == expected.size(), "biome definition ids are unique")
+	_check(keys.size() == expected.size(), "biome definition keys are unique")
 
 	var first: BiomeDefinitionScript = BiomeClassifierScript.get_definition(
 		BiomeClassifierScript.BiomeType.TEMPERATE_FOREST
@@ -82,7 +90,7 @@ func _test_thresholds() -> void:
 		BiomeClassifierScript.classify(
 			0.10,
 			0.05,
-			0.45,
+			0.60,
 			BiomeClassifierScript.COLD_TEMPERATURE_MAX,
 			0.70,
 			0.00
@@ -97,8 +105,8 @@ func _test_thresholds() -> void:
 			BiomeClassifierScript.COLD_TEMPERATURE_MAX + 0.000001,
 			0.70,
 			0.00
-		) == BiomeClassifierScript.BiomeType.GRASSLAND,
-		"temperature above cold maximum leaves cold biome"
+		) == BiomeClassifierScript.BiomeType.TAIGA,
+		"temperature above cold maximum enters the cool forest biome"
 	)
 
 	_check(
@@ -270,10 +278,18 @@ func _test_deterministic_mappings() -> void:
 	var cases: Array = [
 		[[0.15, 0.02, 0.72, 18.0, 0.80, 0.0], BiomeClassifierScript.BiomeType.TEMPERATE_FOREST],
 		[[0.10, 0.02, 0.45, 18.0, 0.70, 0.0], BiomeClassifierScript.BiomeType.GRASSLAND],
-		[[0.00, 0.02, 0.70, 18.0, 0.80, 1.0], BiomeClassifierScript.BiomeType.WETLAND],
+		[[0.00, 0.02, 0.60, 18.0, 0.60, 1.0], BiomeClassifierScript.BiomeType.WETLAND],
 		[[0.50, 0.02, 0.45, 18.0, 0.70, 0.0], BiomeClassifierScript.BiomeType.ROCKY_HIGHLANDS],
 		[[0.10, 0.02, 0.20, 18.0, 0.20, 0.0], BiomeClassifierScript.BiomeType.SEMIARID],
-		[[0.10, 0.02, 0.45, 2.0, 0.70, 0.0], BiomeClassifierScript.BiomeType.COLD],
+		[[0.10, 0.02, 0.60, 2.0, 0.70, 0.0], BiomeClassifierScript.BiomeType.COLD],
+		[[0.12, 0.02, 0.40, 22.0, 0.70, 0.0], BiomeClassifierScript.BiomeType.SAVANNA],
+		[[0.75, 0.15, 0.65, 7.0, 0.70, 0.0], BiomeClassifierScript.BiomeType.ALPINE],
+		[[0.05, 0.05, 0.80, 18.0, 0.70, 0.0], BiomeClassifierScript.BiomeType.MARSH],
+		[[0.10, 0.02, 0.30, 2.0, 0.60, 0.0], BiomeClassifierScript.BiomeType.TUNDRA],
+		[[0.12, 0.03, 0.65, 8.0, 0.70, 0.0], BiomeClassifierScript.BiomeType.TAIGA],
+		[[0.02, 0.02, 0.90, 18.0, 0.90, 1.0], BiomeClassifierScript.BiomeType.SWAMP],
+		[[0.12, 0.04, 0.20, 31.0, 0.15, 0.0], BiomeClassifierScript.BiomeType.STONY_DESERT],
+		[[0.02, 0.03, 0.62, 28.0, 0.70, 0.0], BiomeClassifierScript.BiomeType.TROPICAL_COAST],
 	]
 
 	for test_case: Array in cases:
@@ -306,6 +322,21 @@ func _test_deterministic_mappings() -> void:
 
 func _test_boundary_precedence() -> void:
 	_check(
+		BiomeClassifierScript.classify(0.05, 0.05, 0.60, 18.0, 0.60, 1.0)
+		== BiomeClassifierScript.BiomeType.WETLAND,
+		"standing water distinguishes wetland from marsh"
+	)
+	_check(
+		BiomeClassifierScript.classify(0.85, 0.05, 0.60, 4.0, 0.70, 0.0)
+		== BiomeClassifierScript.BiomeType.COLD,
+		"cold summits take precedence over alpine"
+	)
+	_check(
+		BiomeClassifierScript.classify(0.12, 0.02, 0.40, 17.0, 0.70, 0.0)
+		== BiomeClassifierScript.BiomeType.GRASSLAND,
+		"cool grassland is not savanna"
+	)
+	_check(
 		BiomeClassifierScript.classify(
 			0.50,
 			0.50,
@@ -313,8 +344,8 @@ func _test_boundary_precedence() -> void:
 			BiomeClassifierScript.COLD_TEMPERATURE_MAX,
 			0.10,
 			1.0
-		) == BiomeClassifierScript.BiomeType.COLD,
-		"cold takes precedence over water, relief and aridity"
+		) == BiomeClassifierScript.BiomeType.TUNDRA,
+		"dry cold takes precedence over water, relief and aridity"
 	)
 	_check(
 		BiomeClassifierScript.classify(
@@ -360,9 +391,13 @@ func _test_seed_sweep_does_not_mutate_world() -> void:
 	var proportions_bounded: bool = true
 	var classified_cells: int = 0
 	var seed_count: int = 0
-	var totals: Array[int] = [0, 0, 0, 0, 0, 0]
-	var minimum_fraction: Array[float] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-	var maximum_fraction: Array[float] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	var totals: Array[int] = []
+	totals.resize(BiomeClassifierScript.BiomeType.size())
+	var minimum_fraction: Array[float] = []
+	minimum_fraction.resize(totals.size())
+	minimum_fraction.fill(1.0)
+	var maximum_fraction: Array[float] = []
+	maximum_fraction.resize(totals.size())
 
 	for seed in range(10000, 10200):
 		seed_count += 1
@@ -374,7 +409,8 @@ func _test_seed_sweep_does_not_mutate_world() -> void:
 		var water_before: PackedFloat32Array = world.water.duplicate()
 		var food_before: PackedFloat32Array = world.food.duplicate()
 		var capacity_before: PackedFloat32Array = world.capacity.duplicate()
-		var per_seed: Array[int] = [0, 0, 0, 0, 0, 0]
+		var per_seed: Array[int] = []
+		per_seed.resize(totals.size())
 		var eligible_cells: int = 0
 
 		for y in range(world.height):
@@ -408,7 +444,7 @@ func _test_seed_sweep_does_not_mutate_world() -> void:
 					water
 				)
 
-				if biome_type < 0 or biome_type > BiomeClassifierScript.BiomeType.COLD:
+				if biome_type < 0 or biome_type >= totals.size():
 					all_types_valid = false
 					continue
 				if repeated_type != biome_type:
@@ -424,7 +460,7 @@ func _test_seed_sweep_does_not_mutate_world() -> void:
 		if per_seed[BiomeClassifierScript.BiomeType.COLD] != 0:
 			cold_absent_every_seed = false
 
-		for biome_type in range(6):
+		for biome_type in range(totals.size()):
 			var fraction: float = float(per_seed[biome_type]) / float(maxi(eligible_cells, 1))
 			minimum_fraction[biome_type] = minf(minimum_fraction[biome_type], fraction)
 			maximum_fraction[biome_type] = maxf(maximum_fraction[biome_type], fraction)

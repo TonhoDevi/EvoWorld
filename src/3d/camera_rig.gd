@@ -29,6 +29,7 @@ var _pitch: float = 0.0
 var _target_pitch: float = 0.0
 var _follow_target: Vector3 = Vector3.ZERO
 var _following: bool = false
+var reduced_motion: bool = false
 
 
 func _ready() -> void:
@@ -92,7 +93,7 @@ func pan_world(p_delta: Vector2) -> void:
 
 	var next_focus: Vector3 = Vector3(
 		_target_focus.x + p_delta.x,
-		0.0,
+		_target_focus.y,
 		_target_focus.z + p_delta.y
 	)
 	_target_focus = _boundaries.clamp_3d(
@@ -179,9 +180,8 @@ func start_following(p_world_position: Vector3) -> void:
 func update_follow_target(p_world_position: Vector3) -> void:
 	if _boundaries == null:
 		_boundaries = WorldBoundariesScript.new(world_width, world_depth)
-	_follow_target = Vector3(p_world_position.x, 0.0, p_world_position.z)
 	_follow_target = _boundaries.clamp_3d(
-		_follow_target,
+		p_world_position,
 		_get_view_margin(_target_orthographic_size)
 	)
 	if _following:
@@ -194,6 +194,15 @@ func stop_following() -> void:
 
 func is_following() -> bool:
 	return _following
+
+
+func get_target_xz() -> Vector2:
+	return Vector2(_target_focus.x, _target_focus.z)
+
+
+func frame_ground(p_height: float) -> void:
+	if not _following:
+		_target_focus.y = p_height * (1.0 - smoothstep(15.0, 38.0, _target_orthographic_size))
 
 
 func set_camera_size(p_size: float) -> void:
@@ -242,6 +251,10 @@ func _process(delta: float) -> void:
 	var pan_weight: float = 1.0 - exp(-maxf(pan_smoothing_rate, 0.0) * delta)
 	var zoom_weight: float = 1.0 - exp(-maxf(zoom_smoothing_rate, 0.0) * delta)
 	var orbit_weight: float = 1.0 - exp(-maxf(orbit_smoothing_rate, 0.0) * delta)
+	if reduced_motion:
+		pan_weight = 1.0
+		zoom_weight = 1.0
+		orbit_weight = 1.0
 
 	_focus = _focus.lerp(_target_focus, pan_weight)
 	camera.size = lerpf(camera.size, _target_orthographic_size, zoom_weight)

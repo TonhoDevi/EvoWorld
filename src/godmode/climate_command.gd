@@ -25,6 +25,27 @@ func get_kind() -> int:
 func get_command_type() -> String:
 	return "climate"
 
+func is_supported() -> bool:
+	return parameter in [OPERATION_RAIN, OPERATION_DROUGHT]
+
+func _prepare_valid_plan(context: Variant, _world: Object) -> Dictionary:
+	if not resolve_day_cycle(context) is DayCycle:
+		return {"valid": false, "errors": ["day_cycle_unavailable"]}
+	return {"valid": true}
+
+func _apply_valid_plan(context: Variant, plan: Dictionary) -> GodCommandResultScript:
+	var cycle := resolve_day_cycle(context) as DayCycle
+	if cycle == null:
+		return GodCommandResultScript.new(GodCommandResultScript.STATUS_FAILED, id, get_kind(),
+			get_command_type(), ["day_cycle_unavailable"])
+	var previous: int = cycle.weather
+	cycle.set_weather(DayCycle.Weather.RAIN if parameter == OPERATION_RAIN else DayCycle.Weather.DROUGHT)
+	cycle.weather_timer = get_normalized_intensity()
+	return GodCommandResultScript.new(GodCommandResultScript.STATUS_APPLIED, id, get_kind(),
+		get_command_type(), [], [{"weather_before": previous, "weather_after": cycle.weather,
+			"duration": cycle.weather_timer}], [{"type": "weather_changed"}],
+		_dictionary_array(plan.normalizations), plan.details)
+
 func _validate_domain(_p_world: Object) -> Array[String]:
 	if intensity <= 0.0:
 		return ["climate_intensity_not_positive"]

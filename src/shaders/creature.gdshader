@@ -134,16 +134,16 @@ void fragment() {
 			* (0.012 + fur_density * 0.030)
 			* mix(1.0, 0.35, v_lod);
 
-		float pattern_frequency = mix(5.0, 11.0, v_markings)
+		float pattern_frequency = mix(1.8, 3.8, v_markings)
 			* mix(1.0, 0.55, v_lod);
 		float stripe = fract(
 			(v_local_position.x * 0.80 + v_local_position.z)
 			* pattern_frequency
 		);
-		float pattern_mask = step(0.68, stripe);
+		float pattern_mask = smoothstep(0.58, 0.70, stripe) * (1.0 - smoothstep(0.86, 1.0, stripe));
 		pattern_mask *= smoothstep(0.01, 0.25, v_markings);
 		pattern_mask *= mix(0.42, 0.86, v_markings);
-		base = mix(base, base * vec3(0.46, 0.54, 0.42), pattern_mask);
+		base = mix(base, base * vec3(0.61, 0.65, 0.66), pattern_mask);
 	}
 
 	bool is_accent_role = (
@@ -163,7 +163,11 @@ void fragment() {
 		float dither = ordered_dither(FRAGCOORD.xy) - 0.5;
 		base += dither * 0.006;
 	}
+	if (v_role > 7.5) {
+		discard;
+	}
 	ALBEDO = clamp(base, vec3(0.0), vec3(1.0));
+	EMISSION = base * 0.12;
 	ROUGHNESS = mix(0.82, 0.98, fur_density);
 	SPECULAR = mix(0.10, 0.05, fur_density);
 }

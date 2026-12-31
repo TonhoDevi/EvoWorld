@@ -3,6 +3,7 @@ extends RefCounted
 
 const SaveConfigScript = preload("res://src/config/save_config.gd")
 const SaveStateScript = preload("res://src/save/save_state.gd")
+const SaveCodecScript = preload("res://src/save/save_codec.gd")
 const SaveMigratorScript = preload("res://src/save/save_migrator.gd")
 const SaveValidatorScript = preload("res://src/save/save_validator.gd")
 
@@ -65,10 +66,7 @@ func save_slot(p_core: Variant, p_slot: int = 1) -> Error:
 	var data: Dictionary = capture_state(p_core)
 	if data.is_empty():
 		return ERR_CANT_CREATE
-	var err: Error = save_atomic(slot_path(p_slot), data)
-	if err != OK:
-		_last_error = "failed_to_save_slot_" + str(p_slot)
-	return err
+	return save_atomic(slot_path(p_slot), data)
 
 func save_manual(p_core: Variant, p_slot: int = 1) -> Error:
 	return save_slot(p_core, p_slot)
@@ -80,8 +78,6 @@ func save_autosave(p_core: Variant) -> Error:
 	var err: Error = save_atomic(autosave_path(), data)
 	if err == OK:
 		_autosave_cooldown = autosave_interval_seconds
-	else:
-		_last_error = "failed_to_save_autosave"
 	return err
 
 func save_to_path(p_core: Variant, p_path: String) -> Error:
@@ -94,7 +90,9 @@ func save_game(p_core: Variant, p_slot: int = 1) -> Error:
 	return save_slot(p_core, p_slot)
 
 func save_atomic(p_path: String, p_data: Dictionary) -> Error:
-	ensure_directory()
+	var directory_error: Error = ensure_directory()
+	if directory_error != OK:
+		return directory_error
 	var parent_directory: String = p_path.get_base_dir()
 	if not parent_directory.is_empty():
 		var absolute_parent: String = ProjectSettings.globalize_path(parent_directory)
@@ -107,6 +105,15 @@ func save_atomic(p_path: String, p_data: Dictionary) -> Error:
 	var absolute_tmp: String = ProjectSettings.globalize_path(tmp_path)
 	var absolute_path: String = ProjectSettings.globalize_path(p_path)
 	var absolute_bak: String = ProjectSettings.globalize_path(bak_path)
+	var previous_status: String = _primary_status(p_path)
+	if previous_status == "newer_version":
+		_last_error = "save_from_newer_version"
+		return ERR_UNAVAILABLE
+
+	var json_text: String = SaveCodecScript.encode_json(p_data)
+	if json_text.to_utf8_buffer().size() > SaveConfigScript.MAX_SAVE_BYTES:
+		_last_error = "save_too_large"
+		return ERR_OUT_OF_MEMORY
 
 	if FileAccess.file_exists(tmp_path):
 		var remove_tmp: Error = DirAccess.remove_absolute(absolute_tmp)
@@ -119,7 +126,6 @@ func save_atomic(p_path: String, p_data: Dictionary) -> Error:
 		_last_error = "could_not_open_temp_save"
 		return FileAccess.get_open_error()
 
-	var json_text: String = JSON.stringify(p_data, "\t")
 	var stored: bool = file.store_string(json_text)
 	file.close()
 	if not stored:
@@ -129,19 +135,18 @@ func save_atomic(p_path: String, p_data: Dictionary) -> Error:
 		_last_error = "temp_save_missing_after_write"
 		return ERR_FILE_CANT_WRITE
 
-	if FileAccess.file_exists(p_path):
-		if _primary_is_loadable(p_path):
-			if FileAccess.file_exists(bak_path):
-				var remove_bak: Error = DirAccess.remove_absolute(absolute_bak)
-				if remove_bak != OK:
-					_last_error = "could_not_remove_old_backup"
-					return remove_bak
+	if previous_status == "ok":
+		if FileAccess.file_exists(bak_path):
+			var remove_bak: Error = DirAccess.remove_absolute(absolute_bak)
+			if remove_bak != OK:
+				_last_error = "could_not_remove_old_backup"
+				return remove_bak
 
-			var move_backup: Error = DirAccess.rename_absolute(absolute_path, absolute_bak)
-			if move_backup != OK:
-				if not _copy_file(p_path, bak_path):
-					_last_error = "could_not_create_backup"
-					return move_backup
+		var move_backup: Error = DirAccess.rename_absolute(absolute_path, absolute_bak)
+		if move_backup != OK:
+			if not _copy_file(p_path, bak_path):
+				_last_error = "could_not_create_backup"
+				return move_backup
 
 	var move_primary: Error = DirAccess.rename_absolute(absolute_tmp, absolute_path)
 	if move_primary != OK:
@@ -187,10 +192,10 @@ func load_save_with_status(p_path: String) -> Dictionary:
 				"error": "",
 			}
 
-		var detected: int = _detected_version(data)
+		var detected: int = SaveConfigScript.detected_version(data)
 		if detected > SaveConfigScript.CURRENT_VERSION:
 			newest_error = "save_from_newer_version"
-			continue
+			break
 
 		var migrated: Dictionary = data
 		if detected < SaveConfigScript.CURRENT_VERSION:
@@ -315,7 +320,14 @@ func get_last_source() -> String:
 	return _last_source
 
 func _parse_json_file(p_path: String) -> Dictionary:
-	var text: String = FileAccess.get_file_as_string(p_path)
+	var file: FileAccess = FileAccess.open(p_path, FileAccess.READ)
+	if file == null:
+		return {"ok": false, "error": "could_not_open_save", "data": {}}
+	if file.get_length() > SaveConfigScript.MAX_SAVE_BYTES:
+		file.close()
+		return {"ok": false, "error": "save_too_large", "data": {}}
+	var text: String = file.get_as_text()
+	file.close()
 	if text.is_empty():
 		return {"ok": false, "error": "save_file_is_empty", "data": {}}
 
@@ -329,23 +341,27 @@ func _parse_json_file(p_path: String) -> Dictionary:
 		return {"ok": false, "error": "save_root_is_not_dictionary", "data": {}}
 
 	var data: Dictionary = parsed
+	if data.is_empty():
+		return {"ok": false, "error": "save_data_is_empty", "data": {}}
+	var primary: String = p_path.trim_suffix(".bak")
+	if not _is_evoworld_save(data) and (primary == autosave_path() or primary.begins_with(base_directory + "/slot_")):
+		return {"ok": false, "error": "save_is_not_evoworld_format", "data": {}}
 	if data.has("version"):
-		data["version"] = _variant_int(data["version"], -1)
+		data["version"] = SaveConfigScript.detected_version(data)
 	elif not _is_evoworld_save(data):
 		data["version"] = 0
+	if (
+		data.get("version") == SaveConfigScript.CURRENT_VERSION
+		and _is_evoworld_save(data)
+		and not SaveCodecScript.restore_json_precision(data)
+	):
+		return {"ok": false, "error": "invalid_evolution_precision", "data": {}}
 	return {"ok": true, "error": "", "data": data}
 
 func _is_evoworld_save(p_data: Dictionary) -> bool:
 	if p_data.has("format") and str(p_data["format"]).begins_with("evoworld"):
 		return true
 	return p_data.has("world") or p_data.has("creatures") or p_data.has("rng_state")
-
-func _detected_version(p_data: Dictionary) -> int:
-	if p_data.has("version"):
-		return _variant_int(p_data["version"], -1)
-	if p_data.has("format_version"):
-		return _variant_int(p_data["format_version"], -1)
-	return 0
 
 func _copy_file(p_source: String, p_destination: String) -> bool:
 	var content: String = FileAccess.get_file_as_string(p_source)
@@ -358,34 +374,15 @@ func _copy_file(p_source: String, p_destination: String) -> bool:
 	destination.close()
 	return ok
 
-func _primary_is_loadable(p_path: String) -> bool:
+func _primary_status(p_path: String) -> String:
 	if not FileAccess.file_exists(p_path):
-		return false
+		return "missing"
 	var parsed: Dictionary = _parse_json_file(p_path)
 	if not parsed["ok"]:
-		return false
+		return "invalid"
 	var data: Dictionary = parsed["data"]
 	if not _is_evoworld_save(data):
-		return true
-	var detected: int = _detected_version(data)
-	if detected < 0 or detected > SaveConfigScript.CURRENT_VERSION:
-		return false
-	var migrated: Dictionary = data
-	if detected < SaveConfigScript.CURRENT_VERSION:
-		migrated = _migrator.migrate(data, SaveConfigScript.CURRENT_VERSION)
-		if migrated.is_empty():
-			return false
-	return _validator.validate(migrated)
-
-func _variant_int(p_value: Variant, p_default: int) -> int:
-	match typeof(p_value):
-		TYPE_INT:
-			return int(p_value)
-		TYPE_FLOAT:
-			if p_value == p_value and p_value != INF and p_value != -INF:
-				return int(p_value)
-		TYPE_STRING:
-			var text: String = str(p_value)
-			if text.is_valid_int():
-				return int(text)
-	return p_default
+		return "ok"
+	if SaveConfigScript.detected_version(data) > SaveConfigScript.CURRENT_VERSION:
+		return "newer_version"
+	return "ok" if _validator.validate(data) else "invalid"

@@ -25,6 +25,9 @@ func _run() -> void:
 
 	_main.call("start_world", 4242, 60, 48, 48, "temperate")
 	await process_frame
+	var chart := _main.find_child("MetricsSparkline", true, false)
+	var history: PackedFloat32Array = chart.get("population_history")
+	_check(history.has(60.0) and not history.has(45.0), "new island starts its own population history")
 	_main.get("hud").call("show_world_setup")
 	await process_frame
 	_check(not bool(_main.get("core").is_running()), "opening world setup pauses simulation")
@@ -36,6 +39,18 @@ func _run() -> void:
 	var before: int = int(core.step_count)
 	core.advance_microsteps(SimulationCoreScript.CREATURE_BATCH_COUNT)
 	_check(int(core.step_count) == before + 1, "six microsteps complete one simulation step")
+	_main.call("_begin_world_edit")
+	_check(
+		not bool(core.is_running())
+		and not bool(_main.get("world_3d").call("are_creatures_visible")),
+		"world edit freezes simulation and hides creature bodies"
+	)
+	_main.call("_cancel_world_edit")
+	_check(
+		bool(core.is_running())
+		and bool(_main.get("world_3d").call("are_creatures_visible")),
+		"cancelled world edit restores the game clock and creature view"
+	)
 
 	var selected: Variant = core.creatures.creatures[0]
 	_main.set("selected_creature_id", int(selected.id))

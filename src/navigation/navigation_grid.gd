@@ -36,6 +36,7 @@ enum BlockedReason {
 	CACHE_STALE,
 	START_BLOCKED,
 	NO_DECREASING_NEIGHBOR,
+	HABITAT_BLOCKED,
 }
 
 var world: WorldGridScript = null
@@ -92,11 +93,14 @@ func get_blocked_reason(
 ) -> int:
 	if traversal_profile == null:
 		return BlockedReason.INVALID_TERRAIN
-	return int(traversal_profile.get_blocked_reason(
+	var profile_reason: int = int(traversal_profile.get_blocked_reason(
 		p_grid_x,
 		p_grid_y,
 		p_swimming_capacity
 	))
+	if profile_reason == WaterTraversalProfileScript.BlockedReason.HABITAT_BLOCKED:
+		return BlockedReason.HABITAT_BLOCKED
+	return profile_reason
 
 func blocked_reason_name(p_reason: int) -> StringName:
 	match p_reason:
@@ -130,6 +134,8 @@ func blocked_reason_name(p_reason: int) -> StringName:
 			return &"start_blocked"
 		BlockedReason.NO_DECREASING_NEIGHBOR:
 			return &"no_decreasing_neighbor"
+		BlockedReason.HABITAT_BLOCKED:
+			return &"habitat_blocked"
 		_:
 			return &"unknown"
 

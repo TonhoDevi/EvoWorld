@@ -13,7 +13,12 @@ const GodCommandResultScript = preload("res://src/godmode/god_command_result.gd"
 const WaterCommandScript = preload("res://src/godmode/water_command.gd")
 const FoodCommandScript = preload("res://src/godmode/food_command.gd")
 const TerraformCommandScript = preload("res://src/godmode/terraform_command.gd")
+const Climate = preload("res://src/godmode/climate_command.gd")
+const Relocate = preload("res://src/godmode/relocate_command.gd")
 const BehaviorTypesScript = preload("res://src/creatures/behavior/behavior_types.gd")
+const ScreenRouter = preload("res://src/app/screen_router.gd")
+const DiscoveryController = preload("res://src/app/discovery_controller.gd")
+const WorldEditSessionScript = preload("res://src/world/world_edit_session.gd")
 
 const DEFAULT_SAVE_SLOT: int = 1
 const SELECTION_RAY_RADIUS: float = 0.68
@@ -24,6 +29,7 @@ const SUPPORTED_TOOLS: Array[String] = [
 	"Raise",
 	"Lower",
 	"Flatten",
+	"Relocate",
 ]
 const TOOL_CURSOR_Y_OFFSET: float = 0.06
 const CURSOR_HOVER_REFRESH_SECONDS: float = 0.25
@@ -58,15 +64,39 @@ var _last_god_command_result: GodCommandResultScript = null
 var _next_god_command_id: int = 1
 var _neural_lab_open: bool = false
 var _running_before_neural_lab: bool = false
+var router := ScreenRouter.new()
+var discoveries := DiscoveryController.new()
+var _in_game: bool = false
+var _setup_from_menu: bool = false
+var _challenge: bool = false
+var _running_before_menu: bool = false
+var _library_from_menu: bool = false
+var _photo_mode: bool = false
+var _running_before_photo: bool = false
+var _settings: Dictionary = {}
+var _world_edit_session: WorldEditSessionScript = null
 
 
 func _ready() -> void:
 	save_system = SaveSystemScript.new()
 	_god_command_executor = GodCommandExecutorScript.new()
+	add_child(discoveries)
+	discoveries.view.closed.connect(_on_tree_closed)
+	discoveries.view.focus_requested.connect(_focus_representative)
+	discoveries.view.photo_requested.connect(_focus_representative.bind(true))
+	discoveries.view.restore_requested.connect(_restore_checkpoint)
+	discoveries.view.restart_requested.connect(_restart_setup)
 	_create_world(4242, 45, 48, 48, "temperate")
 	_create_tool_cursor()
 
 	hud = HUDScript.new()
+	hud.open_setup_on_ready = false
+	hud.menu_requested.connect(_open_menu)
+	hud.evolution_requested.connect(_open_tree)
+	hud.intervention_requested.connect(_intervene)
+	hud.world_edit_requested.connect(_begin_world_edit)
+	hud.world_edit_apply_requested.connect(_apply_world_edit)
+	hud.world_edit_cancel_requested.connect(_cancel_world_edit)
 	hud.pause_requested.connect(_on_pause_requested)
 	hud.speed_changed.connect(_on_speed_changed)
 	hud.tool_changed.connect(_on_tool_changed)
@@ -79,6 +109,14 @@ func _ready() -> void:
 	hud.neural_lab_closed.connect(_on_neural_lab_closed)
 	_connect_optional_save_signals()
 	add_child(hud)
+	add_child(router)
+	router.resume_requested.connect(_resume)
+	router.continue_requested.connect(_continue)
+	router.new_world_requested.connect(_new_world)
+	router.library_requested.connect(_library)
+	router.settings_changed.connect(_apply_settings)
+	_apply_settings(router.get_settings())
+	_open_menu()
 	_refresh_hud(true)
 	_apply_tool_cursor()
 
@@ -86,22 +124,142 @@ func _ready() -> void:
 	print("EvoWorld HUD ready")
 	print("Camera state: " + str(camera_rig.get_camera_state()))
 
+func _apply_settings(values: Dictionary) -> void:
+	_settings = values
+	hud.apply_settings(values)
+	camera_rig.reduced_motion = values.reduce_motion or values.reduce_shake
+	discoveries.apply_settings(values)
+
+func _has_save() -> bool:
+	var manager := save_system.manager
+	return manager.slot_exists(DEFAULT_SAVE_SLOT) or FileAccess.file_exists(
+		manager.backup_path(manager.slot_path(DEFAULT_SAVE_SLOT))
+	)
+
+func _open_menu() -> void:
+	_running_before_menu = core.is_running()
+	core.set_running(false)
+	hud.hide()
+	discoveries.set_obscured(true)
+	router.show_menu(_has_save(), _in_game)
+
+func _resume() -> void:
+	if not _in_game:
+		return
+	router.close_menu()
+	hud.show()
+	discoveries.set_obscured(false)
+	core.set_running(_running_before_menu)
+	hud.restore_focus()
+	_refresh_hud(true)
+
+func _continue() -> void:
+	if not load_world():
+		router.show_error("Não foi possível carregar: " + save_system.get_last_error())
+
+func _new_world(challenge: bool) -> void:
+	_challenge = challenge
+	_setup_from_menu = true
+	router.close_menu()
+	hud.show()
+	hud.show_world_setup()
+
+func _library() -> void:
+	if not _in_game:
+		if not _has_save():
+			router.show_error("Crie um mundo e salve com F5 para consultar suas descobertas aqui.")
+			return
+		if not load_world():
+			router.show_error("Não foi possível abrir o registro: " + save_system.get_last_error())
+			return
+		_running_before_menu = core.is_running()
+		core.set_running(false)
+	_library_from_menu = true
+	router.close_menu()
+	_open_tree()
+
+func _open_tree() -> void:
+	hud.hide()
+	discoveries.open()
+
+func _on_tree_closed() -> void:
+	if _library_from_menu:
+		_library_from_menu = false
+		discoveries.set_obscured(true)
+		router.show_menu(_has_save(), _in_game)
+	else:
+		hud.show()
+		hud.restore_focus(true)
+
+func _close_to_world() -> void:
+	if _library_from_menu:
+		_library_from_menu = false
+		core.set_running(_running_before_menu)
+	if discoveries.opened:
+		discoveries.view.close_view()
+
+func _focus_representative(id: int, photo: bool = false) -> void:
+	_close_to_world()
+	selected_creature_id = id
+	var member := _get_selected_creature()
+	if member == null:
+		clear_selection()
+		return
+	world_3d.set_selected_id(id)
+	camera_rig.start_following(_creature_visual_world_position(member))
+	if not camera_rig.reduced_motion:
+		camera_rig.set_camera_size(34.0)
+	discoveries.audio.cue("focus")
+	discoveries.markers.pulse(id)
+	_refresh_hud(true)
+	if photo:
+		_toggle_photo()
+
+func _toggle_photo() -> void:
+	_photo_mode = not _photo_mode
+	if _photo_mode:
+		_running_before_photo = core.is_running()
+		core.set_running(false)
+	else:
+		core.set_running(_running_before_photo)
+	hud.visible = not _photo_mode
+	discoveries.set_obscured(_photo_mode)
+	_tool_cursor.visible = false
+
+func _restore_checkpoint() -> void:
+	_close_to_world()
+	if not load_world():
+		_open_menu()
+		router.show_error("Checkpoint indisponível: " + save_system.get_last_error())
+
+func _restart_setup() -> void:
+	_close_to_world()
+	hud.show_world_setup()
+
 func start_world(
 	p_seed: int,
 	p_population: int,
 	p_width: int,
 	p_height: int,
-	p_preset: String
+	p_preset: String,
+	p_life_form: int = 0
 ) -> void:
+	router.close_menu()
+	hud.show()
+	hud.hide_world_setup()
+	_in_game = true
+	_setup_from_menu = false
 	_setup_open = false
 	_create_world(
 		p_seed,
 		p_population,
 		p_width,
 		p_height,
-		p_preset
+		p_preset,
+		p_life_form
 	)
 	core.set_running(true)
+	discoveries.set_obscured(false)
 	_running_before_setup = true
 	_refresh_hud(true)
 
@@ -115,7 +273,8 @@ func _create_world(
 	p_population: int,
 	p_width: int,
 	p_height: int,
-	p_preset: String
+	p_preset: String,
+	p_life_form: int = 0
 ) -> void:
 	var new_core: SimulationCoreScript = SimulationCoreScript.new(
 		p_seed,
@@ -124,9 +283,9 @@ func _create_world(
 		p_population,
 		maxi(p_population, 180),
 		p_preset,
-		180.0
+		180.0,
+		p_life_form
 	)
-	new_core.creatures.spawn_initial_population(new_core.world, p_population)
 	_install_core(new_core)
 
 
@@ -135,6 +294,8 @@ func _install_core(p_core: SimulationCoreScript) -> void:
 		return
 	if hud != null and hud.is_neural_lab_open():
 		hud.close_neural_lab()
+	if hud != null:
+		hud.clear_metrics()
 
 	if world_3d != null:
 		world_3d.dispose()
@@ -151,15 +312,17 @@ func _install_core(p_core: SimulationCoreScript) -> void:
 	world_boundaries = WorldBoundariesScript.new(world_width, world_depth)
 
 	world_3d = World3DScript.new()
-	world_3d.configure(core.world, core.creatures, core.seed, 2.0)
+	world_3d.configure(core.world, core.creatures, core.seed, 2.0, core.life_form)
 	add_child(world_3d)
 
 	if camera_rig == null:
 		camera_rig = CameraRig3DScript.new()
 		add_child(camera_rig)
-	camera_rig.configure(world_width, world_depth, 28.0, 120.0, 76.0)
+	var overview: float = minf(76.0, maxf(world_width, world_depth) * 0.95)
+	camera_rig.configure(world_width, world_depth, 12.0, 120.0, overview)
 	camera_rig.reset_camera()
 	world_3d.set_selected_id(-1)
+	discoveries.bind_world(core, world_3d, camera_rig.get_camera())
 	_hud_update_timer = 0.0
 	_cursor_hover_dirty = true
 
@@ -169,8 +332,15 @@ func _physics_process(delta: float) -> void:
 		core.advance(delta)
 
 func _process(delta: float) -> void:
+	if router.visible:
+		_tool_cursor.visible = false
+		_set_world_cursor_shape(Input.CURSOR_ARROW)
+		return
 	_update_follow_camera()
-	_refresh_world_cursor(delta)
+	if _photo_mode or discoveries.opened:
+		_tool_cursor.visible = false
+	else:
+		_refresh_world_cursor(delta)
 	_hud_update_timer -= delta
 	if _hud_update_timer <= 0.0:
 		_hud_update_timer = HUD_UPDATE_INTERVAL_SECONDS
@@ -178,24 +348,42 @@ func _process(delta: float) -> void:
 
 
 func _on_pause_requested() -> void:
-	if core == null or _setup_open or _neural_lab_open:
+	if core == null or _setup_open or _neural_lab_open or _world_edit_session != null:
 		return
 	core.set_running(not core.is_running())
 	_refresh_hud(true)
 
 
 func _on_speed_changed(p_time_scale: float) -> void:
-	if core == null or _setup_open or _neural_lab_open:
+	if core == null or _setup_open or _neural_lab_open or _world_edit_session != null:
 		return
 	core.set_time_scale(clampf(p_time_scale, 0.25, 4.0))
 	_refresh_hud(true)
 
 func _on_tool_changed(p_tool_name: String) -> void:
 	selected_tool = p_tool_name if p_tool_name in SUPPORTED_TOOLS else "Select"
-	if selected_tool != "Select":
+	if _world_edit_session != null and selected_tool in ["Select", "Relocate"]:
+		selected_tool = "Raise"
+	if selected_tool not in ["Select", "Relocate"]:
 		clear_selection(false)
 	_apply_tool_cursor()
 	_refresh_hud(true)
+
+func _intervene(operation: String) -> void:
+	if _world_edit_session != null:
+		discoveries.audio.cue("tool_error")
+		return
+	if operation == "relocate":
+		if _get_selected_creature() == null:
+			_open_menu()
+			router.show_error("Selecione uma criatura com Select antes de realocar.")
+			return
+		_on_tool_changed("Relocate")
+		camera_rig.stop_following()
+		return
+	var center := Vector2i(core.world.width / 2, core.world.height / 2)
+	_apply_god_command(Climate.new(_next_god_command_id, Rect2i(center, Vector2i.ONE), 30.0, 0.0, operation))
+	_next_god_command_id += 1
 
 func _on_world_setup_requested(
 	p_seed: int,
@@ -204,10 +392,27 @@ func _on_world_setup_requested(
 	p_height: int,
 	p_preset: String
 ) -> void:
-	start_world(p_seed, p_population, p_width, p_height, p_preset)
+	start_world(
+		p_seed,
+		p_population,
+		p_width,
+		p_height,
+		p_preset,
+		hud.get_setup_life_form()
+	)
+	core.set_time_scale(hud.setup_speed())
+	discoveries.objectives.active = _challenge
+	_refresh_hud(true)
+	if _challenge:
+		_open_tree()
 
 func _on_setup_cancelled() -> void:
 	_setup_open = false
+	if _setup_from_menu:
+		_setup_from_menu = false
+		hud.hide()
+		router.show_menu(_has_save(), _in_game)
+		return
 	if core != null:
 		core.set_running(_running_before_setup)
 	_refresh_hud(true)
@@ -218,6 +423,7 @@ func _on_world_setup_opened() -> void:
 	if not _setup_open:
 		_running_before_setup = core.is_running()
 	_setup_open = true
+	discoveries.set_obscured(true)
 	core.set_running(false)
 	_refresh_hud(true)
 
@@ -255,6 +461,7 @@ func _on_neural_lab_opened() -> void:
 		return
 	_running_before_neural_lab = core.is_running()
 	_neural_lab_open = true
+	discoveries.set_obscured(true)
 	core.set_running(false)
 	_refresh_hud(true)
 
@@ -267,7 +474,11 @@ func _on_neural_lab_closed() -> void:
 func _refresh_hud(_p_force: bool) -> void:
 	if core == null or hud == null:
 		return
-	hud.set_compact_mode(core.creatures.get_population() >= 500)
+	world_3d.update_sky(core.day_cycle.get_daylight(), core.day_cycle.get_rainfall(), camera_rig.reduced_motion)
+	if not router.visible:
+		discoveries.set_obscured(_photo_mode or _setup_open or _neural_lab_open)
+		discoveries.refresh(selected_creature_id)
+	hud.set_compact_mode(_settings.get("compact", false) or core.creatures.get_population() >= 500)
 	hud.set_active_tool(selected_tool)
 	hud.update_status(core.get_population_snapshot(), core.is_running(), core.get_time_scale())
 	_update_inspector()
@@ -287,9 +498,11 @@ func _update_inspector() -> void:
 		hud.update_brain(null)
 		return
 
+	var habitat: BiomeDefinition = core.world.get_biome_definition_at_position(selected.position)
 	hud.update_inspector(
 		"ID " + str(selected.id)
-		+ " | Gen " + str(selected.generation) + "\n"
+		+ " | Gen " + str(selected.generation)
+		+ " | " + (habitat.display_name if habitat != null else "Ocean") + "\n"
 		+ "Goal " + String(
 			BehaviorTypesScript.goal_name(selected.current_goal)
 		)
@@ -321,8 +534,17 @@ func _get_selected_creature() -> CreatureStateScript:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _setup_open or _save_load_busy or _neural_lab_open:
+	if router.visible or discoveries.opened or _setup_open or _save_load_busy or _neural_lab_open:
 		return
+	if _photo_mode:
+		if event.is_action_pressed("ui_cancel") or (event is InputEventKey and event.pressed and event.keycode == KEY_P):
+			_toggle_photo()
+			get_viewport().set_input_as_handled()
+			return
+		if event is InputEventKey and not _is_pan_key(event.keycode):
+			return
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+			return
 
 	if event is InputEventKey and event.pressed:
 		var is_repeatable_pan: bool = (
@@ -352,8 +574,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					_on_save_requested(DEFAULT_SAVE_SLOT)
 				KEY_F9:
 					_on_load_requested(DEFAULT_SAVE_SLOT)
+				KEY_T:
+					_open_tree()
+				KEY_P:
+					_toggle_photo()
 				KEY_ESCAPE:
-					clear_selection()
+					if selected_creature_id >= 0:
+						clear_selection()
+					else:
+						_open_menu()
 				KEY_R, KEY_HOME:
 					if camera_rig != null:
 						camera_rig.reset_camera()
@@ -422,7 +651,7 @@ func _handle_left_click(p_screen_position: Vector2) -> void:
 	if core == null or world_3d == null or camera_rig == null:
 		return
 
-	if selected_tool == "Select":
+	if selected_tool == "Select" and _world_edit_session == null:
 		select_creature_at_screen_position(p_screen_position)
 		return
 
@@ -431,12 +660,20 @@ func _handle_left_click(p_screen_position: Vector2) -> void:
 		p_screen_position
 	)
 	if not core.world.in_bounds(grid_position.x, grid_position.y):
+		discoveries.audio.cue("tool_error")
 		return
 
 	var position: Vector2 = Vector2(
 		float(grid_position.x) + 0.5,
 		float(grid_position.y) + 0.5
 	)
+	if selected_tool == "Relocate":
+		var relocation := _apply_god_command(Relocate.new(_next_god_command_id, selected_creature_id, grid_position))
+		_next_god_command_id += 1
+		if relocation.is_applied():
+			world_3d.reset_visual_state()
+		_on_tool_changed("Select")
+		return
 	if selected_tool == "Water":
 		var water_command: WaterCommandScript = (
 			WaterCommandScript.remove_at(grid_position, _next_god_command_id)
@@ -448,6 +685,8 @@ func _handle_left_click(p_screen_position: Vector2) -> void:
 			)
 		)
 		_next_god_command_id += 1
+		if _queue_world_edit_command(water_command):
+			return
 		var result: GodCommandResultScript = _apply_god_command(water_command)
 		if result == null or not result.is_applied():
 			return
@@ -463,6 +702,8 @@ func _handle_left_click(p_screen_position: Vector2) -> void:
 			_next_god_command_id
 		)
 		_next_god_command_id += 1
+		if _queue_world_edit_command(food_command):
+			return
 		var result: GodCommandResultScript = _apply_god_command(food_command)
 		if result == null or not result.is_applied():
 			return
@@ -494,6 +735,8 @@ func _handle_left_click(p_screen_position: Vector2) -> void:
 	if terraform_command == null:
 		return
 	_next_god_command_id += 1
+	if _queue_world_edit_command(terraform_command):
+		return
 	var terraform_result: GodCommandResultScript = _apply_god_command(
 		terraform_command
 	)
@@ -502,6 +745,66 @@ func _handle_left_click(p_screen_position: Vector2) -> void:
 	core.creatures.invalidate_navigation_index()
 	world_3d.refresh_terrain()
 	world_3d.update_resources()
+
+func _begin_world_edit() -> void:
+	if core == null or _world_edit_session != null:
+		return
+	_world_edit_session = WorldEditSessionScript.new()
+	if not _world_edit_session.begin(core):
+		_world_edit_session = null
+		return
+	clear_selection()
+	world_3d.set_creatures_visible(false)
+	hud.set_world_edit_mode(true)
+	_on_tool_changed("Raise")
+	_refresh_hud(true)
+
+func _queue_world_edit_command(p_command: GodCommandScript) -> bool:
+	if _world_edit_session == null:
+		return false
+	var queued: bool = _world_edit_session.queue(p_command)
+	if queued:
+		hud.set_world_edit_pending(_world_edit_session.pending_count())
+		discoveries.markers.tool_feedback(
+			world_3d.world_to_3d(
+				Vector2(p_command.area.get_center()) + Vector2(0.5, 0.5)
+			),
+			true,
+			"Na edição"
+		)
+		discoveries.audio.cue("tool_ok")
+	else:
+		discoveries.audio.cue("tool_error")
+	return true
+
+func _apply_world_edit() -> void:
+	if _world_edit_session == null:
+		return
+	var result: GodCommandResultScript = _world_edit_session.apply(core)
+	if result == null:
+		var focus_xz: Vector2 = camera_rig.get_target_xz()
+		discoveries.markers.tool_feedback(
+			Vector3(focus_xz.x, 0.0, focus_xz.y),
+			false,
+			"Não foi possível aplicar"
+		)
+		discoveries.audio.cue("tool_error")
+		return
+	_world_edit_session.finish(core)
+	_world_edit_session = null
+	hud.set_world_edit_mode(false)
+	_install_core(core)
+	_refresh_hud(true)
+	discoveries.audio.cue("tool_ok")
+
+func _cancel_world_edit() -> void:
+	if _world_edit_session == null:
+		return
+	_world_edit_session.cancel(core)
+	_world_edit_session = null
+	hud.set_world_edit_mode(false)
+	world_3d.set_creatures_visible(true)
+	_refresh_hud(true)
 
 func _terraform_brush_area(p_center: Vector2i) -> Rect2i:
 	if core == null or core.world == null:
@@ -532,7 +835,14 @@ func _apply_god_command(p_command: GodCommandScript) -> GodCommandResultScript:
 		{
 			"world": core.world,
 			"creatures": core.creatures,
+			"day_cycle": core.day_cycle,
 		}
+	)
+	var applied: bool = _last_god_command_result.is_applied()
+	discoveries.audio.cue("tool_ok" if applied else "tool_error")
+	discoveries.markers.tool_feedback(
+		world_3d.world_to_3d(Vector2(p_command.area.get_center()) + Vector2(0.5, 0.5)),
+		applied, "Aplicado" if applied else "Alvo inválido"
 	)
 	return _last_god_command_result
 
@@ -553,6 +863,7 @@ func select_creature_at_screen_position(p_screen_position: Vector2) -> int:
 	if selected_creature_id >= 0 and world_3d != null and camera_rig != null:
 		var selected: CreatureStateScript = _get_selected_creature()
 		if selected != null:
+			discoveries.audio.cue("focus")
 			camera_rig.start_following(
 				_creature_visual_world_position(selected)
 			)
@@ -607,11 +918,11 @@ func clear_selection(p_refresh_hud: bool = true) -> void:
 
 
 func _update_follow_camera() -> void:
-	if (
-		camera_rig == null
-		or world_3d == null
-		or not camera_rig.is_following()
-	):
+	if camera_rig == null or world_3d == null:
+		return
+	if not camera_rig.is_following():
+		var grid_focus: Vector2 = camera_rig.get_target_xz() / world_3d.cell_size
+		camera_rig.frame_ground(world_3d.ground_height(grid_focus))
 		return
 
 	var selected: CreatureStateScript = _get_selected_creature()
@@ -682,6 +993,10 @@ func load_world(p_slot: int = DEFAULT_SAVE_SLOT) -> bool:
 		return false
 
 	_install_core(loaded_core)
+	_in_game = true
+	router.close_menu()
+	hud.show()
+	hud.restore_focus()
 	_setup_open = false
 	_save_load_busy = false
 	_refresh_hud(true)
@@ -725,7 +1040,7 @@ func _apply_tool_cursor() -> void:
 
 func _get_tool_cursor_shape(p_tool_name: String) -> int:
 	match p_tool_name:
-		"Water", "Food", "Raise", "Lower", "Flatten":
+		"Water", "Food", "Raise", "Lower", "Flatten", "Relocate":
 			return Input.CURSOR_CROSS
 		_:
 			return Input.CURSOR_ARROW
@@ -804,6 +1119,8 @@ func update_tool_cursor_at_screen_position(p_screen_position: Vector2) -> bool:
 	var valid_target: bool = not core.world.is_ocean_at_position(grid_center)
 	if selected_tool == "Food":
 		valid_target = valid_target and not core.world.is_fresh_water_at_position(grid_center)
+	elif selected_tool == "Relocate":
+		valid_target = selected_creature_id > 0 and core.world.is_walkable_at(grid_position.x, grid_position.y)
 	elif selected_tool in ["Raise", "Lower", "Flatten"]:
 		var brush_area: Rect2i = _terraform_brush_area(grid_position)
 		for y in range(brush_area.position.y, brush_area.end.y):

@@ -117,10 +117,19 @@ func _test_creatures() -> void:
 	var edge_creatures: CreatureSystemScript = CreatureSystemScript.new(741, 1, 25)
 	edge_creatures.spawn_initial_population(edge_world, 1)
 	var edge_creature: CreatureStateScript = edge_creatures.creatures[0]
-	edge_creature.position = Vector2(2.5, 6.0)
+	var coast_x: int = _west_coast(edge_world, 6)
+	_check(coast_x >= 1, "west coast has a beach adjacent to the ocean")
+	edge_creature.position = Vector2(coast_x + 0.01, 6.5)
 	edge_creature.last_movement = Vector2(-1.0, 0.0)
 	edge_creatures.step(edge_world, 0.1)
-	_check(not edge_world.is_ocean_at_position(edge_creature.position), "coastal creature moves away from the ocean")
+	_check(edge_world.is_walkable_at_position(edge_creature.position)
+		and not edge_world.is_ocean_at_position(edge_creature.position), "coastal creature stays on land")
+
+func _west_coast(world: WorldGridScript, y: int) -> int:
+	for x: int in range(1, world.width):
+		if world.get_terrain_at(x, y) != WorldGridScript.TerrainType.OCEAN:
+			return x if world.get_terrain_at(x, y) == WorldGridScript.TerrainType.BEACH else -1
+	return -1
 
 func _test_genome() -> void:
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new()
@@ -193,7 +202,7 @@ func _test_environment() -> void:
 
 	_check(world_one.get_terrain_at(0, 0) == WorldGridScript.TerrainType.OCEAN, "map border starts as ocean")
 	_check(world_one.is_ocean_at_position(Vector2(0.5, 24.0)), "left border is blocked by ocean")
-	_check(world_one.get_terrain_at(world_one.ocean_margin, 24) == WorldGridScript.TerrainType.BEACH, "coast contains a beach")
+	_check(_west_coast(world_one, 24) >= world_one.ocean_margin, "coast contains a beach")
 
 	var same_seed: bool = true
 	for i in range(world_one.terrain.size()):

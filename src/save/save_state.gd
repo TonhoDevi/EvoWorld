@@ -12,6 +12,7 @@ const CreatureSystemScript = preload("res://src/creatures/creature_system.gd")
 const FixedStepClockScript = preload("res://src/core/fixed_step_clock.gd")
 const DayCycleScript = preload("res://src/environment/day_cycle.gd")
 const SimulationMetricsScript = preload("res://src/metrics/simulation_metrics.gd")
+const LifeFormScript = preload("res://src/creatures/life_form.gd")
 
 var last_error: String = ""
 
@@ -44,6 +45,7 @@ func capture(p_core: Variant) -> Dictionary:
 		"format": SaveConfigScript.SAVE_FORMAT,
 		"version": SaveConfigScript.CURRENT_VERSION,
 		"seed": str(p_core.seed),
+		"life_form": LifeFormScript.key(p_core.life_form),
 		"step_count": int(p_core.step_count),
 		"creature_batch_index": clampi(int(p_core.creature_batch_index), 0, 5),
 		"world": world_data,
@@ -67,7 +69,7 @@ func restore(p_core: Variant, p_data: Dictionary) -> bool:
 		return false
 
 	var candidate: Dictionary = p_data
-	var detected: int = _detected_version(candidate)
+	var detected: int = SaveConfigScript.detected_version(candidate)
 	if detected > SaveConfigScript.CURRENT_VERSION:
 		last_error = "save_from_newer_version"
 		return false
@@ -84,6 +86,7 @@ func restore(p_core: Variant, p_data: Dictionary) -> bool:
 		return false
 
 	p_core.seed = _parse_int64_text(str(candidate.get("seed", "0")), p_core.seed)
+	p_core.life_form = LifeFormScript.normalize(candidate.get("life_form", "mammal"))
 	p_core.step_count = maxi(_variant_int(candidate.get("step_count", 0), 0), 0)
 	p_core.creature_batch_index = clampi(
 		_variant_int(candidate.get("creature_batch_index", 0), 0),
@@ -117,6 +120,7 @@ func restore(p_core: Variant, p_data: Dictionary) -> bool:
 	):
 		last_error = "failed_to_restore_creatures"
 		return false
+	p_core.creatures.simulation_step = p_core.step_count + int(p_core.creature_batch_index != 0)
 
 	if p_core.clock == null:
 		p_core.clock = FixedStepClockScript.new()
@@ -141,7 +145,7 @@ func create_core(p_data: Dictionary) -> Variant:
 		return null
 
 	var candidate: Dictionary = p_data
-	var detected: int = _detected_version(candidate)
+	var detected: int = SaveConfigScript.detected_version(candidate)
 	if detected > SaveConfigScript.CURRENT_VERSION:
 		last_error = "save_from_newer_version"
 		return null
@@ -166,6 +170,7 @@ func create_core(p_data: Dictionary) -> Variant:
 	var max_population: int = _variant_int(creature_data["max_population"], 180)
 	var preset: String = str(world_data["preset"])
 	var day_duration: float = float(candidate["day_cycle"]["duration_seconds"])
+	var life_form: int = LifeFormScript.normalize(candidate.get("life_form", "mammal"))
 
 	var core: SimulationCoreScript = SimulationCoreScript.new(
 		seed,
@@ -174,7 +179,8 @@ func create_core(p_data: Dictionary) -> Variant:
 		creature_count,
 		max_population,
 		preset,
-		day_duration
+		day_duration,
+		life_form
 	)
 	if not restore(core, candidate):
 		return null
@@ -254,13 +260,6 @@ func _restore_metrics(p_metrics: Variant, p_data: Dictionary) -> void:
 			var excess: int = p_metrics.history.size() - p_metrics.max_history_entries
 			if excess > 0:
 				p_metrics.history = p_metrics.history.slice(excess, p_metrics.history.size())
-
-func _detected_version(p_data: Dictionary) -> int:
-	if p_data.has("version"):
-		return _variant_int(p_data["version"], -1)
-	if p_data.has("format_version"):
-		return _variant_int(p_data["format_version"], -1)
-	return 0
 
 func _variant_int(p_value: Variant, p_default: int) -> int:
 	match typeof(p_value):

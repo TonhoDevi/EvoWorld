@@ -1,14 +1,14 @@
 # EvoWorld — Asset Manifest
 
-Auditado em 2026-12-29. Este documento registra direitos, procedencia e limites
-tecnicos dos assets. Esta revisao nao altera GDScript nem integra assets no jogo.
+Auditoria visual de 2026-12-29; áudio G7 de 2026-12-30. Este documento registra
+direitos, procedencia e limites tecnicos dos assets.
 
 ## Escopo e objetivo visual
 
-- Plataforma atual: Godot 4.x, com a direcao 3D e o estilo PS2 low-poly fornecida
-  para esta etapa.
+- Plataforma atual: Godot 4.x Compatibility, diorama isométrico low-poly.
 - Meta principal: ate 1.000 criaturas simultaneas, instanciadas e visiveis sob
-  regras configuraveis de carga, nao Node por criatura.
+  regras configuraveis de carga, nao Node por criatura. No close-up existe um
+  pool limitado de oito rigs articulados.
 - Prioridade: assets procedurais ou criados pelo proprietario; packs licenciados
   somente com termos claros. Nenhuma API paga ou geracao remota foi usada.
 - Nenhum modelo, textura externa ou pack licenciado esta atualmente presente em
@@ -22,9 +22,52 @@ tecnicos dos assets. Esta revisao nao altera GDScript nem integra assets no jogo
 | `assets/fonts/JetBrainsMono.ttf` | Fonte TTF externa | [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono), JetBrains Mono Project Authors | SIL OFL 1.1; `licenses/fonts/OFL-JetBrainsMono.txt`; metadata interna `Version 2.211`; SHA-256 `48715A42EC242C21E9F02692891E147D022299A52E48D5E413E1A942193FFEDA` | Aprovado; commit/release exato ainda nao registrado |
 | `assets/fonts/*.ttf.import` | Metadados gerados pelo Godot | Derivados dos TTF locais; nao sao conteudo autonomo | Herdam a licenca das fontes originais | Gerado |
 | `icon.svg` | Icone vetorial original | Criado para EvoWorld; direito confirmado pelo proprietario do projeto | Sem dependencia externa; sem licenca third-party | Aprovado como original |
+| Ilha e habitats | Malhas, cores de vértice e shaders | Geometria procedural original de EvoWorld, desenvolvida com assistência de IA, sem modelo ou textura externa | `src/3d/world_3d.gd`, `src/shaders/` | Verificação em OpenGL3, 1280×720 |
+| Mamífero, réptil e ave próximos | Partes articuladas e animação procedural | Primitivas originais e poses derivadas da decisão real; sem modelo, rig, captura ou animação de terceiros | `src/3d/detailed_creature_rig.gd` | Headless + captura OpenGL3 |
+| `docs/screenshots/island-*.png` | Capturas de jogo | Renderizações locais, sem edição ou geração externa | Evidência visual, não textura em jogo | Seed 4242, temperado |
+| `G7-SCORE` e `G7-SHORE` | Trilha, stingers e ambiente procedurais | Composição e síntese originais para EvoWorld | `src/audio/sound_bank.gd`, sem gravações externas | Testado com Dummy; escuta pendente |
+| `G7-CUES` | 12 efeitos de interface, ferramentas e criaturas | Síntese original para EvoWorld | `src/audio/sfx_pool.gd` e `src/audio/sound_bank.gd`, sem samples externos | Testado com Dummy; escuta pendente |
 
 Os arquivos de fonte nao foram modificados. Os imports `.import` nao alteram a
 licenca ou a procedencia do binario de origem.
+
+## Áudio procedural G7
+
+Origem: pedido de áudio original para o marco G7, implementado com assistência
+do GitHub Copilot em 2026-12-30. Não há downloads, bibliotecas, composições,
+gravações ou licenças de áudio de terceiros. O código do projeto é a fonte:
+nenhum arquivo de áudio é importado ou salvo. SHA-256 das receitas desta
+revisão (UTF-8, LF):
+
+- `src/audio/sound_bank.gd`: `C240B9BF05328C142BC54B172BD99F9E3C8B858355F40B3C68146BDB422291BB`
+- `src/audio/sfx_pool.gd`: `E2AEDCD75207724FA565D72F94A17D9D3114EFA521D17466A3AFC00C75F38B7B`
+
+`AudioManager` mantém oito players, não um por criatura. Dois trabalhos de
+síntese preparam os efeitos curtos e a partitura separadamente, fora da thread
+principal. O cache por instância ocupa menos de 2 MiB de PCM mono a 12 kHz e
+16 bits, sem contar buffers de trabalho e mixer. Durante a preparação fica
+pendente no máximo um evento por pool e um stinger.
+
+| Saída | Players | Conteúdo e limites |
+|---|---:|---|
+| `Music → MusicDuck → Master` | 1 | Oito compassos de 4/4 a 60 BPM. Acordes e celesta em ré maior com pulso grave sincronizado. `set_instability(0..1)` traz o pulso e reduz a base até 3 dB em 1,25 s, sem reiniciar o loop. |
+| `Ambience → Master` | 1 | Margem de água: ruído filtrado e gorjeios, ciclo independente de 11 s. |
+| `UI → Master` | 2 | `hover` e `confirm` automáticos em `BaseButton`, `cancel`, `focus`, `tree`. |
+| `SFX → Master` | 1 + 2 | Uma voz para `tool_ok`/`tool_error` e duas para `birth`, `feed`, `drink`, `reproduction`, `death`. Sem fila de multidão; excesso descartado. |
+| `SFX → Master` | 1 | Stingers `candidate`, `confirmed`, `extinct` com intervalo mínimo de 3 s por evento. A candidata não interrompe outro stinger. |
+
+`default_bus_layout.tres` reserva `Voice` sem conteúdo e limita o Master a
+−1,5 dB. `apply_settings` recebe `music`, `sfx`, `ambience` e `ui` em 0..1;
+ganho linear = valor², com mute explícito no zero. Durante um stinger audível,
+apenas `MusicDuck` desce 8 dB (ataque 80 ms, retorno 500 ms). Efeitos curtos
+variam o pitch em até ±3,5% e o ganho entre −1 e 0 dB, com intervalos de
+80–1.200 ms por evento, sem usar o RNG nem o relógio da simulação.
+
+Em `--headless`, `AudioManager.new()` não cria players, workers ou conexões.
+O teste `& $Godot --headless --path . --script .\tests\ui\test_audio.gd`
+usa `AudioManager.new(true)` para exercitar o driver Dummy e capturar o Master.
+O teste comprova presença de sinal, silêncio e roteamento, não qualidade
+perceptiva nem desempenho da cena gráfica com 1.000 criaturas.
 
 ## Auditoria de fontes externas
 

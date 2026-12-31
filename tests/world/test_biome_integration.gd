@@ -344,7 +344,8 @@ func _test_capacity_fields_stay_bounded() -> void:
 func _test_200_seed_sweep() -> void:
 	var seed_failures: int = 0
 	var classified_land_cells: int = 0
-	var totals: Array[int] = [0, 0, 0, 0, 0, 0]
+	var totals: Array[int] = []
+	totals.resize(BiomeClassifierScript.BiomeType.size())
 	var digests: Dictionary = {}
 	var observed_seeds: int = 0
 
@@ -411,6 +412,9 @@ func _test_200_seed_sweep() -> void:
 		and totals[BiomeClassifierScript.BiomeType.WETLAND] > 0
 		and totals[BiomeClassifierScript.BiomeType.ROCKY_HIGHLANDS] > 0
 		and totals[BiomeClassifierScript.BiomeType.SEMIARID] > 0
+		and totals[BiomeClassifierScript.BiomeType.SAVANNA] > 0
+		and totals[BiomeClassifierScript.BiomeType.ALPINE] > 0
+		and totals[BiomeClassifierScript.BiomeType.MARSH] > 0
 	)
 
 	_check(observed_seeds == 200, "200-seed biome sweep visits exactly 200 maps")
@@ -418,8 +422,8 @@ func _test_200_seed_sweep() -> void:
 	_check(seed_failures == 0, "200-seed biome sweep reports zero failures")
 	_check(digests.size() == 200, "200-seed biome sweep produces 200 deterministic domain maps")
 	_check(
-		expected_coverage and nonzero_biomes == 5,
-		"200-seed sweep covers all five non-cold temperate biome outcomes"
+		expected_coverage and nonzero_biomes == 8,
+		"200-seed sweep covers the original eight temperate outcomes"
 	)
 	_check(
 		totals[BiomeClassifierScript.BiomeType.COLD] == 0,

@@ -20,6 +20,7 @@ enum Kind {
 	CURE,
 	MUTATION,
 	CATASTROPHE,
+	RELOCATE,
 }
 
 var id: int = 0

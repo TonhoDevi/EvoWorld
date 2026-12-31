@@ -15,6 +15,9 @@ const MemoryRecordScript = preload("res://src/creatures/memory/memory_record.gd"
 const TerritorySystemScript = preload("res://src/ecology/territory/territory_system.gd")
 const NavigationFieldSystemScript = preload("res://src/navigation/navigation_field_system.gd")
 const NavigationGridScript = preload("res://src/navigation/navigation_grid.gd")
+const InstinctProfileScript = preload("res://src/creatures/behavior/instincts/instinct_profile.gd")
+const InstinctCatalogScript = preload("res://src/creatures/behavior/instincts/instinct_catalog.gd")
+const InstinctModifiersScript = preload("res://src/creatures/behavior/instincts/instinct_modifiers.gd")
 
 # Phase-1 query radii preserve the prior CreatureSystem resource selection:
 # food 14, fresh water 16, forest shelter 18, and opposite-sex partner 16.
@@ -34,9 +37,9 @@ const REPRODUCTION_MAX_THIRST: float = 45.0
 const REPRODUCTION_MAX_HUNGER: float = 45.0
 const REPRODUCTION_MAX_TIREDNESS: float = 55.0
 const CRITICAL_NEED: float = 0.95
-const FOOD_SATISFIED_THRESHOLD: float = 55.0
-const WATER_SATISFIED_THRESHOLD: float = 55.0
-const REST_SATISFIED_THRESHOLD: float = 65.0
+const FOOD_SATISFIED_THRESHOLD: float = 15.0
+const WATER_SATISFIED_THRESHOLD: float = 12.0
+const REST_SATISFIED_THRESHOLD: float = 25.0
 const INVALID_TARGET: Vector2 = Vector2(-INF, -INF)
 const TARGET_SOURCE_NONE: StringName = &"none"
 const TARGET_SOURCE_DIRECT: StringName = &"direct"
@@ -53,6 +56,10 @@ const MEMORY_FAILURE_USEFULNESS: float = 0.48
 const MEMORY_POSITION_TOLERANCE: float = 0.05
 const DANGER_AVOIDANCE_RADIUS: float = 8.0
 const NAVIGATION_STUCK_REPATH_SECONDS: float = 1.25
+const SOCIAL_ATTENTION_RADIUS: float = 2.8
+const SOCIAL_ATTENTION_MIN_SECONDS: float = 0.85
+const SOCIAL_ATTENTION_MAX_SECONDS: float = 1.35
+const SOCIAL_ATTENTION_COOLDOWN: float = 5.0
 
 var _sensor_system: SensorSystemScript = null
 var _territory_system: TerritorySystemScript = null
@@ -85,6 +92,7 @@ var _profile_enabled: bool = false
 var _profile_goal_evaluations: int = 0
 var _profile_partner_queries: int = 0
 var _profile_partner_candidate_visits: int = 0
+var _ecology: InstinctProfileScript = InstinctCatalogScript.neutral()
 
 func _init(
 	p_sensor_system: SensorSystemScript,
@@ -97,6 +105,9 @@ func _init(
 	_creature_buckets = p_creature_buckets
 	_navigation_fields = p_navigation_fields
 	_selector.hysteresis_bonus = _state_machine.goal_hysteresis
+
+func set_ecology(p_profile: InstinctProfileScript) -> void:
+	_ecology = p_profile if p_profile != null else InstinctCatalogScript.neutral()
 
 func begin_step_profile(p_enabled: bool) -> void:
 	_profile_enabled = p_enabled
@@ -301,6 +312,7 @@ func prepare_creature(
 
 	_apply_target_transitions(p_creature, p_world)
 	_sync_public_state(p_creature)
+	_update_social_attention(p_creature, p_world, p_delta)
 
 func update_after_movement(
 	p_creature: CreatureStateScript,
@@ -350,6 +362,16 @@ func get_movement_direction(
 		return Vector2.ZERO
 
 	var state: ActionStateScript = _ensure_action_state(p_creature)
+	if p_creature.attention_remaining > 0.0:
+		p_creature.navigation_trace = {
+			"uses_path": false,
+			"observation_available": true,
+			"status": "observing",
+			"reason": "nearby_creature",
+			"obstacle_source": "none",
+			"target": p_creature.attention_creature_id,
+		}
+		return Vector2.ZERO
 	var neural_direction: Vector2 = Vector2(
 		p_creature.neural_decision.x,
 		p_creature.neural_decision.y
@@ -636,7 +658,8 @@ func _fill_input(
 	)
 	_input.health = clampf(p_creature.health, 0.0, 1.0)
 	_input.energy = clampf(p_creature.energy / 100.0, 0.0, 1.0)
-	_input.hunger = clampf(p_creature.hunger / 100.0, 0.0, 1.0)
+	# A well-fed juvenile can still lack energy. Food must be found and consumed.
+	_input.hunger = clampf(maxf(p_creature.hunger / 100.0, _reserve_deficit(p_creature)), 0.0, 1.0)
 	_input.thirst = clampf(p_creature.thirst / 100.0, 0.0, 1.0)
 	_input.tiredness = clampf(p_creature.tiredness / 100.0, 0.0, 1.0)
 	_input.mood = clampf(p_creature.mood, 0.0, 1.0)
@@ -644,9 +667,10 @@ func _fill_input(
 	_input.shelter = clampf(p_creature.shelter, 0.0, 1.0)
 	# Phase 1 has no dedicated personality genotype yet. These are neutral,
 	# deterministic drive constants; neural x/y remains movement modulation.
-	_input.curiosity = 0.40
+	_input.curiosity = _biome_curiosity(p_creature)
 	_input.sociality = 0.80
 	_input.playfulness = 0.20
+	_input.rest_weight = 0.75 + 0.55 * clampf(p_creature.shelter, 0.0, 1.0)
 	_input.food_target_available = _candidate_food != INVALID_TARGET
 	_input.water_target_available = _candidate_water != INVALID_TARGET
 	_input.shelter_target_available = _candidate_shelter != INVALID_TARGET
@@ -706,6 +730,7 @@ func _fill_input(
 	)
 	_input.mate_available = _candidate_mate != INVALID_TARGET
 	_input.reproduction_ready = parent_ready
+	InstinctModifiersScript.apply_to_input(_input, _ecology)
 
 func _query_resource_targets(
 	p_creature: CreatureStateScript,
@@ -733,15 +758,15 @@ func _query_resource_targets(
 	if _sensor_system != null:
 		_candidate_food = _sensor_system.find_nearest_food(
 			p_creature.position,
-			FOOD_QUERY_RADIUS
+			FOOD_QUERY_RADIUS * _ecology.perception_range
 		)
 		_candidate_water = _sensor_system.find_nearest_fresh_water(
 			p_creature.position,
-			WATER_QUERY_RADIUS
+			WATER_QUERY_RADIUS * _ecology.perception_range
 		)
 		_candidate_shelter = _sensor_system.find_nearest_shelter(
 			p_creature.position,
-			SHELTER_QUERY_RADIUS
+			SHELTER_QUERY_RADIUS * _ecology.perception_range
 		)
 	if _water_is_available(p_world, p_creature.position):
 		_candidate_water = p_creature.position
@@ -761,7 +786,7 @@ func _query_resource_targets(
 			p_creature,
 			p_world,
 			MemoryTypesScript.MemoryKind.FOOD,
-			FOOD_QUERY_RADIUS
+			FOOD_QUERY_RADIUS * _ecology.memory_reach
 		)
 		if food_record != null:
 			_candidate_food = food_record.position
@@ -776,7 +801,7 @@ func _query_resource_targets(
 			p_creature,
 			p_world,
 			MemoryTypesScript.MemoryKind.WATER,
-			WATER_QUERY_RADIUS
+			WATER_QUERY_RADIUS * _ecology.memory_reach
 		)
 		if water_record != null:
 			_candidate_water = water_record.position
@@ -791,7 +816,7 @@ func _query_resource_targets(
 			p_creature,
 			p_world,
 			MemoryTypesScript.MemoryKind.SHELTER,
-			SHELTER_QUERY_RADIUS
+			SHELTER_QUERY_RADIUS * _ecology.memory_reach
 		)
 		if shelter_record != null:
 			_candidate_shelter = shelter_record.position
@@ -1041,6 +1066,10 @@ func _target_reached(
 		) <= reach_distance * reach_distance
 	)
 
+func _reserve_deficit(member: CreatureStateScript) -> float:
+	var deficit: float = maxf(0.0, 1.0 - member.energy / member.get_energy_capacity())
+	return 2.8 * deficit * deficit
+
 func _should_complete_action(
 	p_creature: CreatureStateScript,
 	p_world: WorldGridScript
@@ -1051,7 +1080,7 @@ func _should_complete_action(
 			if state.goal_id == BehaviorTypesScript.GoalId.SEEK_WATER:
 				return p_creature.thirst < WATER_SATISFIED_THRESHOLD
 			if state.goal_id == BehaviorTypesScript.GoalId.SEEK_FOOD:
-				return p_creature.hunger < FOOD_SATISFIED_THRESHOLD
+				return p_creature.hunger < FOOD_SATISFIED_THRESHOLD and _reserve_deficit(p_creature) < 0.08
 		BehaviorTypesScript.ActionId.REST:
 			return (
 				p_creature.tiredness < REST_SATISFIED_THRESHOLD
@@ -1092,10 +1121,11 @@ func _routed_targeted_direction(
 		floori(p_creature.position.x),
 		floori(p_creature.position.y)
 	)
-	var result: Dictionary = _navigation_fields.query_next_step(
-		destination_kind,
-		from_cell,
-		p_creature.genome.get_swimming_capacity()
+	var swimming: float = p_creature.genome.get_swimming_capacity()
+	var result: Dictionary = (
+		_navigation_fields.query_food_step(from_cell, swimming)
+		if destination_kind == NavigationFieldSystemScript.DestinationKind.FOOD
+		else _navigation_fields.query_next_step(destination_kind, from_cell, swimming)
 	)
 	var blocked: bool = bool(result.get("blocked", true))
 	var at_destination: bool = bool(
@@ -1286,11 +1316,11 @@ func _find_nearest_eligible_partner(
 				var distance_squared: float = p_creature.position.distance_squared_to(
 					partner.position
 				)
-				if (
-					distance_squared <= MATE_QUERY_RADIUS * MATE_QUERY_RADIUS
-					and distance_squared < nearest_distance_squared
-				):
-					nearest_distance_squared = distance_squared
+				if distance_squared > MATE_QUERY_RADIUS * MATE_QUERY_RADIUS:
+					continue
+				var cost: float = distance_squared * (1.0 if partner.branch_id == p_creature.branch_id else 4.0)
+				if cost < nearest_distance_squared:
+					nearest_distance_squared = cost
 					_candidate_mate = partner.position
 					_candidate_mate_id = partner.id
 
@@ -1347,12 +1377,7 @@ func _is_emergency(p_creature: CreatureStateScript) -> bool:
 	)
 
 func _temperature_stress(p_temperature: float) -> float:
-	var stress: float = 0.0
-	if p_temperature < 12.0:
-		stress = (12.0 - p_temperature) / 12.0
-	elif p_temperature > 34.0:
-		stress = (p_temperature - 34.0) / 12.0
-	return clampf(stress, 0.0, 1.0)
+	return clampf(_ecology.thermal_stress(p_temperature), 0.0, 1.0)
 
 func _query_memory_candidate(
 	p_creature: CreatureStateScript,
@@ -1707,6 +1732,110 @@ func _sync_public_state(p_creature: CreatureStateScript) -> void:
 	var state: ActionStateScript = _ensure_action_state(p_creature)
 	p_creature.current_goal = state.goal_id
 	p_creature.current_action = state.action_id
+
+func _update_social_attention(
+	p_creature: CreatureStateScript,
+	p_world: WorldGridScript,
+	p_delta: float
+) -> void:
+	p_creature.attention_remaining = maxf(
+		p_creature.attention_remaining - maxf(p_delta, 0.0),
+		0.0
+	)
+	p_creature.attention_cooldown = maxf(
+		p_creature.attention_cooldown - maxf(p_delta, 0.0),
+		0.0
+	)
+	if p_creature.attention_remaining <= 0.0:
+		p_creature.attention_creature_id = -1
+	if (
+		p_creature.attention_cooldown > 0.0
+		or _is_emergency(p_creature)
+		or p_creature.current_action not in [
+			BehaviorTypesScript.ActionId.IDLE,
+			BehaviorTypesScript.ActionId.EXPLORE,
+		]
+	):
+		return
+
+	var partner: CreatureStateScript = _find_nearest_observable_partner(
+		p_creature,
+		p_world
+	)
+	if partner == null:
+		return
+	var duration: float = lerpf(
+		SOCIAL_ATTENTION_MIN_SECONDS,
+		SOCIAL_ATTENTION_MAX_SECONDS,
+		0.5 + 0.5 * sin(float(p_creature.id) * 12.9898)
+	)
+	p_creature.attention_creature_id = partner.id
+	p_creature.attention_remaining = duration
+	var attention_cooldown: float = SOCIAL_ATTENTION_COOLDOWN / _ecology.sociability
+	p_creature.attention_cooldown = attention_cooldown
+	partner.attention_creature_id = p_creature.id
+	partner.attention_remaining = duration
+	partner.attention_cooldown = attention_cooldown
+
+func _find_nearest_observable_partner(
+	p_creature: CreatureStateScript,
+	p_world: WorldGridScript
+) -> CreatureStateScript:
+	var nearest: CreatureStateScript = null
+	var attention_radius: float = SOCIAL_ATTENTION_RADIUS * _ecology.sociability
+	var nearest_distance: float = attention_radius * attention_radius
+	var bucket_columns: int = maxi(
+		ceili(float(p_world.width) / CREATURE_BUCKET_SIZE),
+		1
+	)
+	var bucket_rows: int = maxi(
+		ceili(float(p_world.height) / CREATURE_BUCKET_SIZE),
+		1
+	)
+	var bucket_x: int = clampi(
+		floori(p_creature.position.x / CREATURE_BUCKET_SIZE),
+		0,
+		bucket_columns - 1
+	)
+	var bucket_y: int = clampi(
+		floori(p_creature.position.y / CREATURE_BUCKET_SIZE),
+		0,
+		bucket_rows - 1
+	)
+	if _creature_buckets.size() != bucket_columns * bucket_rows:
+		return null
+	for neighbor_y in range(maxi(bucket_y - 1, 0), mini(bucket_y + 1, bucket_rows - 1) + 1):
+		for neighbor_x in range(maxi(bucket_x - 1, 0), mini(bucket_x + 1, bucket_columns - 1) + 1):
+			var bucket: Array = _creature_buckets[
+				neighbor_y * bucket_columns + neighbor_x
+			]
+			for candidate_variant in bucket:
+				var candidate: CreatureStateScript = (
+					candidate_variant as CreatureStateScript
+				)
+				if (
+					candidate == null
+					or candidate == p_creature
+					or not candidate.alive
+					or candidate.attention_cooldown > 0.0
+					or _is_emergency(candidate)
+					or candidate.current_action not in [
+						BehaviorTypesScript.ActionId.IDLE,
+						BehaviorTypesScript.ActionId.EXPLORE,
+					]
+				):
+					continue
+				var distance: float = p_creature.position.distance_squared_to(
+					candidate.position
+				)
+				if distance < nearest_distance:
+					nearest_distance = distance
+					nearest = candidate
+	return nearest
+
+func _biome_curiosity(p_creature: CreatureStateScript) -> float:
+	var shelter: float = clampf(p_creature.shelter, 0.0, 1.0)
+	return 0.04 + 0.12 * (1.0 - shelter)
 
 func _ensure_action_state(
 	p_creature: CreatureStateScript

@@ -35,6 +35,23 @@ Para incluir o gate de benchmark, use somente depois de existir baseline:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\tests\run_tests.ps1 -Benchmark
 ```
 
+## Validação das ilhas
+
+Para exercitar só a ilha, sem perfis de desempenho:
+
+```powershell
+& $godot --headless --path . --script res://tools/terrain_validate.gd
+& $godot --headless --path . --script res://tests/world/test_terrain_domain.gd
+& $godot --headless --path . --script res://tests/world/test_biome_integration.gd
+& $godot --headless --path . --script res://tests/test_3d_foundation.gd
+& $godot --path . --rendering-driver opengl3 --script res://tests/ui/test_discovery_flow.gd
+```
+
+Os sweeps verificam 200 seeds; `seeds=200 failures=0` é sucesso. O teste 3D
+confere o primeiro cruzamento do raio com uma serra e o foco em altitude.
+O fluxo de descoberta usa uma divergência controlada para validar confirmação,
+persistência e UI. Não é uma medição da frequência natural de confirmação.
+
 ## Checks estaticos
 
 Compile todos os scripts GDScript do projeto:
@@ -67,16 +84,20 @@ Shaders embutidos em cenas devem ser cobertos pelo smoke run da cena principal.
 & $godot --headless --path . --script res://tests/run_physiology_tests.gd --quit
 & $godot --headless --path . --script res://tests/behavior/test_behavior_kernel.gd --quit
 & $godot --headless --path . --script res://tests/behavior/test_behavior_integration.gd --quit
+& $godot --headless --path . --script res://tests/behavior/test_observation_scenario.gd --quit
 & $godot --headless --path . --script res://tests/memory/run_memory_tests.gd --quit
 & $godot --headless --path . --script res://tests/territory/test_territory_contract.gd --quit
 & $godot --headless --path . --script res://tests/evolution/test_phenotype_genetics.gd --quit
 & $godot --headless --path . --script res://tests/evolution/test_swimming_capacity.gd --quit
 & $godot --headless --path . --script res://tests/godmode/test_god_mode_commands.gd --quit
 & $godot --headless --path . --script res://tests/navigation/test_navigation_contracts.gd --quit
+& $godot --headless --path . --script res://tests/navigation/test_habitat_obstacles.gd --quit
+& $godot --headless --path . --script res://tests/world/test_world_edit_session.gd --quit
 & $godot --headless --path . --script res://tests/world/test_terrain_domain.gd --quit
 & $godot --headless --path . --script res://tests/rendering/test_creature_phenotype_rendering.gd --quit
 & $godot --headless --path . --script res://tests/rendering/test_creature_lod_rendering.gd --quit
 & $godot --headless --path . --script res://tests/rendering/test_creature_motion_rendering.gd --quit
+& $godot --headless --path . --script res://tests/rendering/test_creature_rig_rendering.gd --quit
 & $godot --headless --path . --script res://tests/world/test_biome_classifier.gd --quit
 & $godot --headless --path . --script res://tests/world/test_biome_integration.gd --quit
 & $godot --headless --path . --script res://tests/performance/test_frame_profile_compat.gd --quit
@@ -87,6 +108,12 @@ Shaders embutidos em cenas devem ser cobertos pelo smoke run da cena principal.
 O teste de microbatch também cobre save de cache sensor atrasado: a revisão do
 mundo, os alvos por bucket e o contador de refresh são restaurados de modo que a
 cadência de rebuild coincida com uma execução contínua.
+
+O cenário de oito indivíduos usa quatro pares e prova atenção mútua, ausência
+de urgência inicial e ocupação de células transitáveis. `test_creature_rig`
+verifica mamífero, réptil e ave; `test_world_edit_session` cobre aplicar,
+cancelar e relocação única de um corpo bloqueado. A validação visual desses
+estados exige uma captura OpenGL3 real.
 
 Execute a cena principal por frames headless:
 

@@ -6,12 +6,78 @@ A neuroevolução do MVP usa redes recorrentes pequenas cujos parâmetros fazem
 parte do genoma de cada criatura. O comportamento não é controlado por um
 estado vencedor escrito no código.
 
+## Decisão: A Primeira Divergência
+
+Uma linhagem é um ramo observado da população herbívora, não uma nova espécie
+biológica comprovada. O núcleo decide quando há evidência; a apresentação
+apenas lê eventos. A referência funcional é congelada, não uma média móvel
+que apagaria a divergência a cada geração. A versão 1 mede a média das
+diferenças absolutas divididas pela amplitude de cada traço:
+
+```text
+D = 0,70 * média(velocidade, metabolismo, percepção, longevidade,
+                 resistência, descanso, natação)
+  + 0,30 * média(tamanho, pernas, adaptação térmica, gordura)
+```
+
+Pesos neurais e cosméticos ficam de fora. Versões diferentes não são
+comparáveis. Aos 20% nasce uma **candidata**. Para confirmar são necessários
+sete vivos, descendência do fundador histórico, persistência por dois
+intervalos de reprodução e isolamento. A morte do fundador não apaga a origem.
+Uma diferença de eficiência sem pares da mesma geração, bioma e origem não
+demonstra vantagem. Os objetivos são opcionais e não concedem mutações ou
+recursos.
+
+Cada janela tem 120 passos (12 s). São necessários pelo menos 240 passos,
+nascimentos em duas janelas, 70% dos vivos a pelo menos 18% da referência,
+encontros e reprodução interna. Cruzamentos não podem passar de 25% dos
+nascimentos nem de 25% dos encontros. Limites: 128 ramos e 256 eventos.
+O índice descritivo é a média de `alimento/(alimento+s)`, `água/(água+s)`
+e `min(1, idade/vida_alvo)`, com `s = max(1, idade)`.
+
+## Forma de vida e expressão
+
+Mamífero, réptil e ave são três planos corporais escolhidos por mundo. Todos
+continuam herbívoros e usam o mesmo sistema de decisões. A escolha altera
+pernas, postura, cabeça, cauda e interpretação da ação; não concede aptidão,
+alimento, reprodução ou mutação adicional. Sem vantagem codificada, uma
+forma não pode ser declarada vencedora por motivo visual.
+
+O corpo não cria personalidade paralela. Um símbolo “Observando” só aparece
+quando o estado de atenção existe. Pausas, olhares e passos são lidos a partir
+de `GoalId`/`ActionId`, necessidade fisiológica e alvo real. O save v7 persiste
+a forma do mundo; saves anteriores migram conservadoramente para mamífero.
+
+```text
+Menu → Novo mundo (sandbox ou desafio) → Observação
+     → Continuar / Biblioteca / Configurações / Créditos → Voltar
+Mapa → [Candidata · 20% · 1/7] → [Confirmada · 7+ · isolamento]
+     → Árvore → Ficha: fundador, passo, local, traços, amostra → Apelido
+     → Diário: nascimento do ramo → confirmação → eventual epitáfio
+```
+
+| Referência de interação | Aplicação | Limite |
+|---|---|---|
+| Sims | necessidade e intenção | sem controlar decisões |
+| Spore | silhueta e nomeação | sem editor ou estágios |
+| CK3 | fundador e cronologia | sem política ou guerra |
+| 4X | filtros e comparação | sem vitória obrigatória |
+
+Orçamento: um marcador por ramo visível, no máximo oito; um banner de cada
+vez. Áudio por eventos em pool limitado, nunca por indivíduo. Sem hit-stop.
+
 ## Fisiologia
 
 O estado individual inclui fome, sede, cansaço, humor, ansiedade, temperatura,
-abrigo, doença, imunidade, idade e sexo. A decisão fisiológica usa prioridades:
-sede acima de 55 busca água doce, fome acima de 55 busca alimento, cansaço
-acima de 65 busca abrigo e adultos qualificados podem buscar parceiros.
+abrigo, doença, imunidade, idade e sexo. A utilidade de alimentação considera
+o maior entre `fome/100` e `2,8 × (1 − energia/capacidade)²`, limitado a 1.
+A refeição satisfaz com fome inferior a 15 e déficit inferior a 8%.
+A ansiedade pode cair: ao estresse líquido soma-se `−0,16 × ansiedade`
+por segundo, com resultado limitado a [0, 1].
+
+Para `d = tamanho − 1`, a capacidade é `95 + 10d`. O metabolismo basal
+recebe fator `1 + 0,35d`, o custo de locomoção `1 + 0,60d` e a velocidade
+`1 − 0,25d`. Um corpo maior não é universalmente vantajoso.
 
 Descansar em floresta reduz cansaço e ansiedade. Falha térmica, doença, idade
 avançada e energia baixa podem aumentar estresse e custo metabólico.
@@ -101,7 +167,7 @@ A randomização e a mutação do fenótipo usam RNG derivados, preservando o fl
 aleatório legado da neuroevolução. O schema de save v3 inclui e restaura todos
 os traits. A renderização 3D converte esses valores em cor, escala, plenitude,
 proporção de pernas/cabeça, orelhas, cauda, chifres e padrão de pelagem em um
-único MultiMesh.
+MultiMesh por nível de detalhe.
 
 ## Natação e travessia
 
@@ -109,7 +175,7 @@ A capacidade de natação é um trait genético independente dos pesos neurais.
 Água rasa é transitável por toda criatura, com velocidade menor e custo
 energético maior. Água profunda exige `swimming_capacity` igual ou maior que a
 profundidade normalizada. O gene usa RNG derivado, portanto inicialização e
-mutação não consomem o fluxo legado dos pesos, e é salvo pelo schema v5.
+mutação não consomem o fluxo legado dos pesos, e é salvo desde o schema v5.
 
 O oceano continua infranqueável. Criaturas bebem em margem seca ou água rasa
 adjacente; o alvo nunca precisa apontar para o centro profundo de um lago. Uma
@@ -167,7 +233,7 @@ Regras principais:
 - custo do segundo progenitor: 12 de energia;
 - aumento de fome e cansaço dos dois pais;
 - cooldown: 12 segundos de simulação;
-- chance: 2,8% por segundo de simulação;
+- probabilidade por tentativa elegível: `min(1, 0,42 × delta × compatibilidade)`;
 - descendente inicia com 48 de energia;
 - descendente combina partes dos dois genomas;
 - descendente recebe mutação controlada;
@@ -175,7 +241,8 @@ Regras principais:
 - força máxima de mutação: 0,20;
 - geração do descendente é incrementada.
 
-O baseline desativa mutação. Ele herda cópias sem alterar pesos ou traços.
+O controle desativa mutação, mas mantém a recombinação dos pais. Assim,
+candidaturas também podem surgir sem mutação.
 
 ## Ciclo de vida
 

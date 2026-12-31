@@ -2,66 +2,46 @@
 
 ## Visual direction
 
-The runtime presentation is an original PS2-era, low-poly isometric world. It prioritizes
+The runtime presentation is an original low-poly island diorama. It prioritizes
 readable silhouettes and a restrained natural palette over photorealism. The active target
 remains Godot Compatibility (`gl_compatibility` / OpenGL3); no rendering feature depends on
 Forward+, Mobile-only effects, external models, or third-party textures.
 
-The principal palette is:
-
-| Role | Approximate RGB |
-|---|---|
-| Deep ocean | `#091E3A` |
-| Fresh water | `#2B8EA9` |
-| Beach | `#CCB274` |
-| Grass | `#6CA44F` |
-| Forest | `#386E3D` |
-| Dryland | `#A1844F` |
-| Food fruit | `#EF6E1E` |
-| Creature accent | genome/sex tint with a warm or cool fixed palette |
-
-Faceting, ordered dither, matte roughness, compact silhouettes and distance fog carry the
-visual style. Fine texture detail and post-processing are intentionally absent.
+The palette follows the ecological classification: warm acacias and dry scrub,
+green forest canopies, reeds along wet margins and pale alpine rock. The camera
+can move from an overview to an orthographic size of 12 to inspect individuals.
 
 ## Ownership and integration
 
 `src/3d/world_3d.gd` only observes `WorldGrid` and `CreatureSystem`; it never applies biological
 rules. `main.gd` remains the owner of simulation and interaction.
 
-The renderer keeps three baseline world draw surfaces:
+The renderer separates four layers:
 
 1. `ContinuousEcologicalGrid`: one merged terrain `ArrayMesh`;
-2. `RenewableFoodInstances`: one habitat/food `MultiMesh`;
-3. `CreatureInstances`: one creature `MultiMesh`.
+2. ten habitat `MultiMesh` groups, including `RenewableFoodInstances`;
+3. three creature `MultiMesh` groups, one per level of detail.
+4. a pool of up to eight articulated close-up rigs.
 
 `SelectedCreatureMarker` is hidden unless a creature is selected. Environment, fog and light
-configuration do not create per-cell or per-creature Nodes. This structure intentionally adds
-no new baseline draw surface relative to the previous 3D world.
+configuration do not create per-cell or per-creature Nodes.
 
 `src/rendering/isometric_preview.tscn` remains a separate preview for the rendering subsystem;
 the playable integration is `main.tscn`.
 
 ## Terrain and water
 
-The terrain is generated as one continuous faceted surface. Grid corners receive:
+Each ecological cell spans two world units. Sampling `WorldGrid.height_field`
+every half cell gives eight triangles per cell. Height is multiplied by 14.
+Shared normals blended with face normals keep ridges visible. Creature placement
+and camera focus interpolate the same triangle diagonal as the mesh. Picking
+refines the first surface crossing so a nearer ridge hides the valley behind it.
 
-- a deterministic horizontal offset of up to `0.18` grid units;
-- bilinearly sampled `WorldGrid.height_field` with one global vertical scale;
-- shared smooth corner normals instead of one flat normal per grid triangle;
-- a color mixed from the terrain cells around the corner;
-- a vertex-alpha water mask.
-
-Shared corner data and smooth normals remove the checkerboard edges visible in the original
-build. The terrain generator now creates the authoritative macro relief before biome
-classification, so forest, grass and dryland retain rolling relief without a second
-visual-only height source or per-cell Nodes. Land-water color transitions
-are interpolated over the low-poly facets instead of changing abruptly per cell. A short mesh
-skirt adds thickness to the island without another draw node.
-
-`src/shaders/water.gdshader` is applied to the complete terrain surface. It reads the water mask,
-animates a subtle two-wave height field, mixes deep/shallow water, adds a restrained shoreline
-band and quantizes color with a static 4x4 ordered dither. Dry terrain remains opaque and matte.
-The shader has no texture, screen, depth or transparency dependency.
+At the coast, the mesh covers the seabed at −0.35 and extends out to sea beyond
+the editable grid. Vertex alpha carries the water fraction. `UV.x` retains
+the original unscaled height even where the mesh covers the seabed. The shader
+uses these signals for turquoise shallows, deep blue water, lakes and foam.
+Wave displacement is cosmetic and is not part of picking or navigation.
 
 ## Creatures
 
@@ -72,11 +52,9 @@ The creature mesh is original procedural geometry and is deliberately small:
 - two pointed ears;
 - four short legs;
 - one tail;
-- dark eyes and nose;
-- an opaque, flattened contact-shadow facet.
+- dark eyes and nose.
 
-All parts are baked into one compact `ArrayMesh` and instanced for up to 1000 creatures.
-`CreatureInstances` still uses `MultiMesh` with one transform and one tint per living creature.
+Each LOD is a shared `ArrayMesh`, with up to 1000 creatures across the groups.
 Forward orientation follows `last_movement`; the model no longer represents a creature as a
 cube.
 
@@ -85,41 +63,39 @@ features, legs and shadow. Genome/sex tint, size variation, movement and facing 
 deterministic for a fixed seed. The logical position remains fixed-step; renderer-owned
 state interpolates it, turns by the shortest yaw path and adds LOD-scaled bob/stride.
 
+`DetailedCreatureRig` is promoted for the selected creature and nearby LOD0
+creatures below camera size 38. It uses one body, articulated neck, tail and
+two or four leg pivots. Mammal, reptile and bird share the same decision-to-pose
+contract. `CreaturePresentation` is read-only and maps a real action to breathing,
+head direction, body height and stride. The selected rig removes its matching
+MultiMesh submission to avoid doubling the body.
+
+The rig never chooses a goal. Mutual attention sets only a transient head pose;
+the Utility AI and action state continue owning decisions and movement.
+
 ## Habitat and food
 
-The habitat/food layer uses one reusable organic plant mesh. Layered crown lobes, a tapered trunk,
-grass blades and a shadow are baked into the same low-poly `ArrayMesh`; transform and
-per-instance color select the visible role:
-
-- low grass tufts;
-- compact bushes;
-- taller forest trees;
-- orange-fruited renewable food;
-- sparse dryland scrub.
-
-The habitat cap is 560 instances and is sampled deterministically, so visual variation does not
-grow with a Node per cell. Forest cells favor distinct organic trees; grass and dryland use
-fewer, smaller plant forms. Resource amount still controls which cells are shown as food, while
-terrain type controls the plant role and scale.
-
-`src/shaders/vegetation.gdshader` reads the instance alpha as a role value and `UV2.y` as a
-material-part tag. It applies trunk/fruit/scrub colors, small world-phase sway and ordered
-dither. Contact shadows are geometry inside the same surface, avoiding a shadow-map pass.
+Grass, bushes, broadleaf trees, fruit bushes, scrub, pines, acacias, reeds,
+rocks and cacti have distinct geometry. Seeded visual hashes choose placement,
+rotation, tint and scale independently of simulation RNG. The combined limit
+is 560 instances, not a limit on food-bearing cells. Fruit bushes show fruit
+above 16% of the local food reserve capacity and revert to ordinary bushes
+below that threshold. `UV2.y` identifies the material part for coloring and sway.
+The same layout marks tree, pine, acacia and rock cells as blocked for
+navigation. Grass, reeds, flowers and low bushes do not form invisible walls.
 
 ## Lighting, shadows and atmosphere
 
 The Compatibility renderer uses:
 
-- a warm directional sun;
+- a directional sun with real-time shadows and time-dependent color;
 - cool ambient fill;
-- Filmic tonemapping;
+- linear tonemapping;
 - depth fog beginning beyond the central camera view;
-- no bloom, SSAO, SSR, volumetric fog or post-process pass;
-- no real-time shadow map.
+- no bloom, SSAO, SSR or volumetric fog.
 
-Light shadows are represented as compact opaque geometry embedded in the creature and habitat
-meshes. They provide grounding at low resolution without multiplying draw calls, increasing
-shadow passes or disabling MultiMesh instancing.
+Rain cools the light, increases plant motion and adds ripples to water.
+Reduced motion stops the wind and animated water effects.
 
 ## Instancing and performance budget
 
@@ -139,10 +115,6 @@ Maximums are exported from `world_3d.gd`:
 - `max_creature_instances = 1000`;
 - `max_habitat_instances = 560`.
 
-The 3D scene still exposes exactly three baseline render nodes for terrain, habitat/food and
-creatures. MultiMesh is retained for the two entity-heavy groups. No per-cell, per-plant or
-per-creature Nodes are created.
-
 The 60 FPS budget is 16.67 ms. Performance must be judged with the same population, seed,
 OpenGL3 driver, viewport, controls and machine. Movie Maker PNG/encoding time must not be used
 as a frame-time result.
@@ -154,23 +126,26 @@ instantiated on demand, rather than retaining a hidden full UI tree in normal pl
 
 ## Visual evidence
 
-- Before: `evoworld-3d00000002.png` supplied in the session evidence. It shows the cube
-  creatures, flat lakes, hard grid terrain and sparse/dark lighting.
-- After: `docs/screenshots/evoworld-visual-after.png`. Captured from the real Godot OpenGL3
-  Compatibility renderer at 1280x720 with seed `4242`, a 48x48 temperate world and 1000
-  creatures. The setup overlay is closed for the final frame so the world remains inspectable.
+OpenGL3, 1280×720, temperate 48×48, seed 4242, 45 initial creatures:
+[overview](screenshots/island-4242.png), [orbit](screenshots/island-4242-orbit.png)
+and [rain](screenshots/island-4242-rain.png). The [earlier map](screenshots/evoworld-visual-after.png)
+uses the previous generator and 1000 creatures. These are not performance comparisons.
 
-The after image is validation evidence, not a runtime texture.
+The eight-creature close-up uses the same seed, camera, weather and four-pair
+arrangement for [mammal](screenshots/creatures-eight-mammal.png),
+[reptile](screenshots/creatures-eight-reptile.png) and
+[bird](screenshots/creatures-eight-bird.png). Those captures verify plan form
+and mutual attention, not animation smoothness from still images.
 
 ## Shaders
 
 All shaders are original and spatial:
 
-- `water.gdshader`: terrain/water blending, vertex waves, shore foam and dither;
-- `vegetation.gdshader`: habitat role colors, sway and dither;
+- `water.gdshader`: terrain/water blending, vertex waves, shore foam and rain rings;
+- `vegetation.gdshader`: habitat part colors and sway;
 - `creature.gdshader`: model-part colors and subtle visual bob.
 
-They use no sampler, alpha pipeline, screen texture, depth texture, discard or external asset.
+They use no texture sampler. The creature shader discards the legacy shadow facet.
 
 ## Creature LOD and visibility
 
@@ -223,12 +198,11 @@ Real screenshot capture:
 
 ## Provenance and licensing
 
-All runtime meshes, shaders, palette values and contact-shadow geometry are original EvoWorld
+All runtime meshes, shaders and palette values are original EvoWorld
 procedural work. No external model or texture is shipped.
 
 `assets/models/README.md` documents the mesh families. `assets/textures/README.md` records that
-the directory contains no runtime third-party or generated texture; the only PNG is a captured
-validation image.
+the directory contains no runtime third-party or generated texture.
 
 For any future external model or texture, record source, revision, author, license, required
 notice, edits, runtime format and filtering before use.

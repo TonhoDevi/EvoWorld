@@ -32,6 +32,26 @@ altera energia, reprodução, genoma ou outras regras biológicas.
 
 ## Startup e backdrop modal
 
+O menu oferece novo mundo, desafio opcional, continuação, biblioteca,
+configurações, tutorial e créditos. Abrir a árvore (`T`) não interrompe
+a observação; comparar ou fotografar (`P`) pausa e restaura o estado anterior.
+O diário e apelidos pertencem ao save; ativação de objetivos e comparações
+marcadas valem para a sessão daquele mundo. O gráfico começa vazio ao trocar de ilha.
+
+A câmera acompanha a elevação da seleção. A roda aproxima até tamanho
+ortográfico 12. A ficha identifica o habitat atual; a árvore mostra o bioma
+de origem do ramo. Em `Intervenções +`, chuva e seca duram 30 segundos
+simulados. Para realocar, selecione um indivíduo antes de clicar no destino.
+
+`EDITAR MUNDO` troca para edição transacional. A simulação para e as criaturas
+somem do palco enquanto as pinceladas ficam pendentes. `Aplicar` executa as
+alterações de uma vez, recalcula os caminhos e reposiciona corpos bloqueados;
+`Cancelar` descarta todas as pinceladas.
+
+No close-up, a criatura selecionada recebe texto curto somente quando sua
+decisão muda. O parceiro de uma interação recebe apenas um pictograma. Os
+demais indivíduos não recebem balões. A postura do corpo é o sinal principal.
+
 O startup ocupa um único cartão compacto de duas áreas:
 
 - um preview procedural do mundo com preset, dimensões, seed, população e estado
@@ -53,11 +73,13 @@ independente das cores de hover e pressed.
 Os limites seguem o estado atual da interface:
 
 - seed: inteiro de 0 a 2.147.483.647;
-- população inicial: 10 a 1000;
+- população inicial: 2 a 1000, com atalhos para 2, 10, 45, 180 e 1000;
 - mundo: 16 a 128 células em cada dimensão;
 - presets: `temperate` e `desert`.
+- forma de vida: Mamífero, Réptil ou Ave, escolhida uma vez por mundo.
 
-`Start World` emite `world_setup_requested`. `Cancel` preserva o mundo iniciado e
+`Start World` emite `world_setup_requested`; `main.gd` lê a forma de vida
+diretamente do setup antes de construir o mundo. `Cancel` preserva o mundo iniciado e
 emite `setup_cancelled`. `Defaults` restaura seed 4242, 45 criaturas e 48 x 48.
 
 ## Layout responsivo do HUD

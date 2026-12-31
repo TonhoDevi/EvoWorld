@@ -7,6 +7,10 @@ const PhenotypeScript = preload("res://src/evolution/phenotype/phenotype.gd")
 const TerrainShader = preload("res://src/shaders/water.gdshader")
 const VegetationShader = preload("res://src/shaders/vegetation.gdshader")
 const CreatureShader = preload("res://src/shaders/creature.gdshader")
+const LifeFormScript = preload("res://src/creatures/life_form.gd")
+const CreaturePresentationScript = preload("res://src/creatures/presentation/creature_presentation.gd")
+const DetailedCreatureRigScript = preload("res://src/3d/detailed_creature_rig.gd")
+const Biome = preload("res://src/world/biomes/biome_classifier.gd").BiomeType
 
 const HABITAT_NONE: int = -1
 const HABITAT_GRASS: int = 0
@@ -14,6 +18,11 @@ const HABITAT_BUSH: int = 1
 const HABITAT_TREE: int = 2
 const HABITAT_FOOD: int = 3
 const HABITAT_DRY: int = 4
+const HABITAT_PINE: int = 5
+const HABITAT_ACACIA: int = 6
+const HABITAT_REEDS: int = 7
+const HABITAT_ROCK: int = 8
+const HABITAT_CACTUS: int = 9
 
 const CREATURE_ROLE_BODY: float = 0.0
 const CREATURE_ROLE_HEAD: float = 1.0
@@ -24,7 +33,7 @@ const CREATURE_ROLE_TAIL: float = 5.0
 const CREATURE_ROLE_FEATURE: float = 6.0
 const CREATURE_ROLE_HORN: float = 7.0
 const CREATURE_ROLE_SHADOW: float = 8.0
-const CREATURE_BASE_VISUAL_SCALE: float = 0.76
+const CREATURE_BASE_VISUAL_SCALE: float = 0.96
 const CREATURE_LOD0: int = 0
 const CREATURE_LOD1: int = 1
 const CREATURE_LOD2: int = 2
@@ -40,7 +49,8 @@ const MOTION_COLOR_SEX_LEVELS: int = 7
 const MOTION_COLOR_MOTION_LEVELS: int = 31
 const MOTION_COLOR_SEX_STATES: int = 8
 const CREATURE_VISUAL_HEIGHT_SUBDIVISIONS: int = 2
-const TERRAIN_VISUAL_HEIGHT_SCALE: float = 1.35
+const TERRAIN_VISUAL_HEIGHT_SCALE: float = 14.0
+const SEA_LEVEL: float = -0.35
 
 @export var cell_size: float = 2.0
 @export var max_creature_instances: int = 1000
@@ -60,27 +70,34 @@ const TERRAIN_VISUAL_HEIGHT_SCALE: float = 1.35
 @export var motion_stride_cycles_per_grid_unit: float = 4.5
 @export var motion_speed_reference: float = 3.0
 @export var motion_teleport_distance: float = 6.0
+@export var max_detailed_creatures: int = 8
+@export var detailed_creature_zoom: float = 38.0
 @export var lod0_motion_bob: float = 0.038
 @export var lod1_motion_bob: float = 0.014
 
 var _world: WorldGridScript = null
 var _creatures: CreatureSystemScript = null
 var _seed: int = 4242
+var _life_form: int = LifeFormScript.Kind.MAMMAL
 var _environment_built: bool = false
 var _creature_update_timer: float = 0.0
 var _resource_update_timer: float = 0.0
 var _terrain_mesh_instance: MeshInstance3D = null
+var _sun: DirectionalLight3D
+var _environment: Environment
 var _creature_multimesh_instance: MultiMeshInstance3D = null
 var _creature_lod1_multimesh_instance: MultiMeshInstance3D = null
 var _creature_lod2_multimesh_instance: MultiMeshInstance3D = null
-var _resource_multimesh_instance: MultiMeshInstance3D = null
+var _habitats: Array[MultiMeshInstance3D] = []
 var _selection_marker: MeshInstance3D = null
 var _selected_creature_id: int = -1
-var _visual_cell_height: PackedFloat32Array = PackedFloat32Array()
 var _visual_sample_height: PackedFloat32Array = PackedFloat32Array()
 var _visual_sample_height_columns: int = 1
 var _fallback_phenotype: PhenotypeScript = PhenotypeScript.new()
 var _lod_triangle_counts: PackedInt32Array = PackedInt32Array([0, 0, 0])
+var _detailed_creature_rigs: Array[DetailedCreatureRigScript] = []
+var _detailed_creature_ids: Dictionary[int, bool] = {}
+var _creatures_visible: bool = true
 var _render_profile: Dictionary = {}
 var _last_camera_transform: Transform3D = Transform3D()
 var _last_camera_zoom: float = -1.0
@@ -171,7 +188,8 @@ func configure(
 	p_world: WorldGridScript,
 	p_creatures: CreatureSystemScript,
 	p_seed: int = 4242,
-	p_cell_size: float = 2.0
+	p_cell_size: float = 2.0,
+	p_life_form: int = LifeFormScript.Kind.MAMMAL
 ) -> void:
 	if p_world == null or p_creatures == null:
 		return
@@ -179,6 +197,7 @@ func configure(
 	_world = p_world
 	_creatures = p_creatures
 	_seed = p_seed
+	_life_form = LifeFormScript.normalize(p_life_form)
 	cell_size = maxf(p_cell_size, 0.001)
 	reset_visual_state()
 
@@ -199,9 +218,8 @@ func dispose() -> void:
 	_creature_multimesh_instance = null
 	_creature_lod1_multimesh_instance = null
 	_creature_lod2_multimesh_instance = null
-	_resource_multimesh_instance = null
+	_habitats.clear()
 	_selection_marker = null
-	_visual_cell_height = PackedFloat32Array()
 	_visual_sample_height = PackedFloat32Array()
 	_visual_sample_height_columns = 1
 	_lod_triangle_counts = PackedInt32Array([0, 0, 0])
@@ -218,6 +236,7 @@ func dispose() -> void:
 	_lod1_buffer = PackedFloat32Array()
 	_lod2_buffer = PackedFloat32Array()
 	_clear_visual_pool_storage()
+	_clear_detailed_creatures()
 	for child in get_children():
 		child.free()
 	_environment_built = false
@@ -227,7 +246,9 @@ func _process(delta: float) -> void:
 	if _world == null or _creatures == null:
 		return
 
-	advance_creature_visuals(delta)
+	if _creatures_visible:
+		advance_creature_visuals(delta)
+		_update_detailed_creatures()
 	_update_selection_marker()
 
 	_resource_update_timer -= delta
@@ -505,10 +526,12 @@ func world_to_3d(p_grid_position: Vector2) -> Vector3:
 
 	var grid_x: float = clampf(p_grid_position.x, 0.0, float(_world.width))
 	var grid_z: float = clampf(p_grid_position.y, 0.0, float(_world.height))
-	var cell_x: int = clampi(floori(grid_x), 0, maxi(_world.width - 1, 0))
-	var cell_z: int = clampi(floori(grid_z), 0, maxi(_world.height - 1, 0))
-	var world_y: float = _cached_height_for_cell(cell_x, cell_z) + 0.55
+	var world_y: float = _cached_height_at_grid_position(Vector2(grid_x, grid_z)) + 0.55
 	return Vector3(grid_x * cell_size, world_y, grid_z * cell_size)
+
+
+func ground_height(p_grid_position: Vector2) -> float:
+	return _cached_height_at_grid_position(p_grid_position)
 
 
 func screen_to_grid(p_camera: Camera3D, p_screen_position: Vector2) -> Vector2i:
@@ -526,20 +549,17 @@ func ray_to_grid(
 ) -> Vector2i:
 	var origin: Vector3 = p_origin
 	var direction: Vector3 = p_direction.normalized()
-	if absf(direction.y) < 0.0001:
+	if _world == null or direction.y >= -0.0001 or p_far <= 0.0:
 		return Vector2i(-1, -1)
 
-	var low_distance: float = 0.0
-	var high_distance: float = (-2.0 - origin.y) / direction.y
-	if high_distance < 0.0:
-		high_distance = p_far
-	high_distance = clampf(high_distance, 0.001, maxf(p_far, 0.001))
-
-	var low_height_error: float = _ray_height_error(origin, direction, low_distance)
-	var high_height_error: float = _ray_height_error(origin, direction, high_distance)
-	if low_height_error < 0.0 and high_height_error < 0.0:
-		return Vector2i(-1, -1)
-	if low_height_error > 0.0 and high_height_error > 0.0:
+	# A ray can cross both faces of a ridge before reaching the valley behind it.
+	var low_distance: float = maxf(0.0, (TERRAIN_VISUAL_HEIGHT_SCALE - origin.y) / direction.y)
+	var limit: float = minf(p_far, (-TERRAIN_VISUAL_HEIGHT_SCALE - origin.y) / direction.y)
+	var high_distance: float = low_distance
+	while high_distance < limit and _ray_height_error(origin, direction, high_distance) > 0.0:
+		low_distance = high_distance
+		high_distance = minf(limit, high_distance + cell_size * 0.125)
+	if high_distance <= low_distance or _ray_height_error(origin, direction, high_distance) > 0.0:
 		return Vector2i(-1, -1)
 
 	var distance: float = high_distance
@@ -568,7 +588,9 @@ func _ray_height_error(
 ) -> float:
 	var hit: Vector3 = p_origin + p_direction * p_distance
 	var grid_position: Vector2 = Vector2(hit.x / cell_size, hit.z / cell_size)
-	return hit.y - _height_at_grid_position(grid_position)
+	if grid_position.x < 0.0 or grid_position.y < 0.0 or grid_position.x > _world.width or grid_position.y > _world.height:
+		return hit.y - SEA_LEVEL
+	return hit.y - _cached_height_at_grid_position(grid_position)
 
 
 func set_selected_id(p_creature_id: int) -> void:
@@ -583,78 +605,28 @@ func refresh_terrain() -> void:
 
 
 func update_resources() -> void:
-	if _world == null or _resource_multimesh_instance == null:
+	if _world == null or _habitats.is_empty():
 		return
 
-	var multimesh: MultiMesh = _resource_multimesh_instance.multimesh
-	if multimesh == null:
-		return
-
-	var eligible_count: int = 0
-	for y in range(_world.height):
-		for x in range(_world.width):
-			if _habitat_kind(x, y) >= 0:
-				eligible_count += 1
-
-	var keep_ratio: float = 1.0
-	if eligible_count > max_habitat_instances:
-		keep_ratio = float(max_habitat_instances) / float(maxi(eligible_count, 1))
-
-	var count: int = 0
-	for y in range(_world.height):
-		for x in range(_world.width):
-			if count >= max_habitat_instances:
-				break
-			if _habitat_kind(x, y) < 0:
-				continue
-			if _hash_unit(x, y, 0x42F58D7B) <= keep_ratio:
-				count += 1
-		if count >= max_habitat_instances:
-			break
-
-	multimesh.instance_count = count
-	multimesh.visible_instance_count = count
-
-	var instance_index: int = 0
-	for y in range(_world.height):
-		for x in range(_world.width):
-			if instance_index >= count:
-				break
-
-			var kind: int = _habitat_kind(x, y)
-			if kind < 0 or _hash_unit(x, y, 0x42F58D7B) > keep_ratio:
-				continue
-
-			var jitter_x: float = (_hash_unit(x, y, 0x18B73D4F) - 0.5) * 0.48
-			var jitter_z: float = (_hash_unit(x, y, 0x62A95B31) - 0.5) * 0.48
-			var grid_position: Vector2 = Vector2(
-				float(x) + 0.5 + jitter_x,
-				float(y) + 0.5 + jitter_z
-			)
-			var ground_height: float = _height_at_grid_position(grid_position)
-			var yaw: float = _hash_unit(x, y, 0x3C6EF372) * TAU
-			var scale: Vector3 = _habitat_scale(kind, x, y)
-			var basis: Basis = (
-				Basis.IDENTITY
-				.rotated(Vector3.UP, yaw)
-				.scaled(scale)
-			)
-			multimesh.set_instance_transform(
-				instance_index,
-				Transform3D(
-					basis,
-					Vector3(
-						grid_position.x * cell_size,
-						ground_height + 0.035,
-						grid_position.y * cell_size
-					)
-				)
-			)
-			multimesh.set_instance_color(
-				instance_index,
-				_habitat_color(kind, x, y)
-			)
-			instance_index += 1
+	_world.refresh_habitat_layout(max_habitat_instances)
+	var counts := PackedInt32Array()
+	counts.resize(_habitats.size())
+	for placement: Dictionary in _world.habitat_layout.placements:
+		counts[int(placement.kind)] += 1
+	for kind: int in range(_habitats.size()):
+		_habitats[kind].multimesh.instance_count = counts[kind]
+	for placement: Dictionary in _world.habitat_layout.placements:
+		var x: int = int(placement.x)
+		var y: int = int(placement.y)
+		var kind: int = int(placement.kind)
+		var multimesh: MultiMesh = _habitats[kind].multimesh
+		counts[kind] -= 1
+		var pos: Vector2 = placement.position
+		var ground: float = _cached_height_at_grid_position(pos)
+		var basis := Basis(Vector3.UP, float(placement.yaw)).scaled(placement.scale)
+		var origin := Vector3(pos.x * cell_size, ground - 0.035, pos.y * cell_size)
+		multimesh.set_instance_transform(counts[kind], Transform3D(basis, origin))
+		multimesh.set_instance_color(counts[kind], _habitat_color(kind, x, y))
 
 
 func update_creatures() -> void:
@@ -677,6 +649,7 @@ func update_creatures() -> void:
 		_get_active_camera(),
 		_get_visible_viewport_rect()
 	)
+	_update_detailed_creatures()
 	_update_selection_marker()
 
 
@@ -1198,6 +1171,8 @@ func _update_creature_lod(
 			continue
 		_observe_visual_slot(slot, creature)
 		_evaluate_visual_slot(slot, p_lod, _visual_clock_seconds)
+		if _detailed_creature_ids.has(creature.id):
+			continue
 		var transform: Transform3D = _visual_creature_transform(
 			slot,
 			_visual_bob_amplitude(p_lod)
@@ -1295,8 +1270,11 @@ func _evaluate_visual_slot(
 		)
 	_visual_velocities[p_slot] = visual_velocity
 
+	# Longer strides give heavier bodies less bounce at the same visual speed.
+	var body_size: float = _visual_cached_scales[p_slot].y / CREATURE_BASE_VISUAL_SCALE
+	var gait_speed: float = visual_velocity.length() * (1.0 - 0.55 * (body_size - 1.0))
 	var motion_scalar: float = clampf(
-		visual_velocity.length() / maxf(motion_speed_reference, 0.001),
+		gait_speed / maxf(motion_speed_reference, 0.001),
 		0.0,
 		1.0
 	)
@@ -1307,7 +1285,7 @@ func _evaluate_visual_slot(
 	elif motion_scalar > 0.0:
 		_visual_motion_phases[p_slot] = fposmod(
 			float(_visual_motion_phases[p_slot])
-			+ visual_velocity.length()
+			+ gait_speed
 				* maxf(motion_stride_cycles_per_grid_unit, 0.0)
 				* TAU
 				* delta,
@@ -1359,7 +1337,7 @@ func _visual_world_position(
 	var grid_z: float = p_grid_position.y
 	return Vector3(
 		grid_x * cell_size,
-		_height_at_grid_position(p_grid_position) + 0.045 + p_bob_offset,
+		_cached_height_at_grid_position(p_grid_position) + 0.045 + p_bob_offset,
 		grid_z * cell_size
 	)
 
@@ -1385,12 +1363,8 @@ func _visual_creature_transform(
 		ground_height = _cached_height_at_grid_position(visual_position)
 		_visual_cached_ground_heights[p_slot] = ground_height
 	return Transform3D(
-		Basis.IDENTITY
-			.rotated(
-				Vector3.UP,
-				float(_visual_yaws[p_slot])
-			)
-			.scaled(_visual_cached_scales[p_slot]),
+		Basis.from_scale(_visual_cached_scales[p_slot])
+			.rotated(Vector3.UP, float(_visual_yaws[p_slot])),
 		Vector3(
 			visual_position.x * cell_size,
 			ground_height + 0.045 + bob,
@@ -1399,28 +1373,19 @@ func _visual_creature_transform(
 	)
 
 
+func _creature_visual_scale(p_phenotype: PhenotypeScript) -> Vector3:
+	var height: float = CREATURE_BASE_VISUAL_SCALE * p_phenotype.body_size
+	var length: float = height * lerpf(0.82, 1.22, p_phenotype.fat_reserve)
+	var breadth: float = 1.04 + 0.40 * (p_phenotype.body_size - 1.0)
+	return Vector3(length * breadth, height, length)
+
+
 func _refresh_cached_visual_data(
 	p_slot: int,
 	p_creature: CreatureStateScript
 ) -> void:
 	var phenotype: PhenotypeScript = _creature_phenotype(p_creature)
-	var body_size: float = clampf(
-		phenotype.body_size,
-		PhenotypeScript.BODY_SIZE_MIN,
-		PhenotypeScript.BODY_SIZE_MAX
-	)
-	var fat_reserve: float = clampf(
-		phenotype.fat_reserve,
-		PhenotypeScript.NORMALIZED_MIN,
-		PhenotypeScript.NORMALIZED_MAX
-	)
-	var visual_height: float = CREATURE_BASE_VISUAL_SCALE * body_size
-	var visual_fullness: float = lerpf(0.82, 1.22, fat_reserve)
-	_visual_cached_scales[p_slot] = Vector3(
-		visual_height * visual_fullness,
-		visual_height,
-		visual_height * visual_fullness
-	)
+	_visual_cached_scales[p_slot] = _creature_visual_scale(phenotype)
 	_visual_cached_colors[p_slot] = _creature_color(
 		p_creature,
 		phenotype
@@ -1890,26 +1855,32 @@ func _build_environment() -> void:
 	environment.background_mode = Environment.BG_COLOR
 	environment.background_color = Color(0.60, 0.80, 0.86)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color(0.42, 0.58, 0.66)
-	environment.ambient_light_energy = 0.48
-	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.ambient_light_color = Color("a7caff")
+	environment.ambient_light_energy = 0.55
+	environment.tonemap_mode = Environment.TONE_MAPPER_LINEAR
 	environment.fog_enabled = true
 	environment.fog_mode = Environment.FOG_MODE_DEPTH
 	environment.fog_light_color = Color(0.58, 0.76, 0.82)
-	environment.fog_light_energy = 0.38
-	environment.fog_depth_begin = 154.0
-	environment.fog_depth_end = 310.0
+	environment.fog_light_energy = 1.0
+	environment.fog_depth_begin = 145.0
+	environment.fog_depth_end = 360.0
 	environment.fog_depth_curve = 1.75
 	environment.fog_sky_affect = 0.0
 	world_environment.environment = environment
+	_environment = environment
 	add_child(world_environment)
 
 	var sun: DirectionalLight3D = DirectionalLight3D.new()
 	sun.name = "LowPolySun"
 	sun.light_color = Color(1.0, 0.92, 0.76)
-	sun.light_energy = 1.78
-	sun.rotation_degrees = Vector3(-42.0, -28.0, 0.0)
-	sun.shadow_enabled = false
+	sun.light_energy = 1.10
+	sun.rotation_degrees = Vector3(-42.0, -18.0, 0.0)
+	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 235.0
+	sun.shadow_opacity = 0.85
+	sun.shadow_normal_bias = 0.8
+	_sun = sun
 	add_child(sun)
 
 	var marker_mesh: TorusMesh = TorusMesh.new()
@@ -1934,6 +1905,26 @@ func _build_environment() -> void:
 	add_child(_selection_marker)
 
 	_environment_built = true
+
+
+func update_sky(p_daylight: float, p_rainfall: float, p_reduced_motion: bool) -> void:
+	var day: float = smoothstep(0.12, 0.68, p_daylight)
+	var rain: float = smoothstep(1.0, 1.8, p_rainfall)
+	var dry: float = 1.0 - smoothstep(0.25, 1.0, p_rainfall)
+	var sunlight: Color = Color("ffe5ab").lerp(Color("fff4dd"), day)
+	sunlight = sunlight.lerp(Color("b6dfff"), rain).lerp(Color("ffd38a"), dry)
+	_sun.light_color = Color("94aeed").lerp(sunlight, day)
+	_sun.light_energy = lerpf(0.58, 1.13, day) * (1.0 - 0.46 * rain)
+	_sun.rotation_degrees.x = lerpf(-30.0, -57.0, p_daylight)
+	_environment.ambient_light_energy = lerpf(0.40, 0.53, day)
+	_environment.ambient_light_color = Color("7694ed").lerp(Color("b0d2ff"), day)
+	_environment.fog_depth_begin = lerpf(145.0, 65.0, rain)
+	_environment.fog_light_color = Color("475d96").lerp(Color("9cddf1"), day)
+	var surface := _terrain_mesh_instance.material_override as ShaderMaterial
+	surface.set_shader_parameter("rain", 0.0 if p_reduced_motion else rain)
+	surface.set_shader_parameter("motion", 0.0 if p_reduced_motion else 1.0)
+	var foliage := _habitats[HABITAT_TREE].material_override as ShaderMaterial
+	foliage.set_shader_parameter("sway_strength", 0.0 if p_reduced_motion else 0.042 + rain * 0.046)
 
 
 func _update_selection_marker() -> void:
@@ -1972,8 +1963,8 @@ func _build_terrain() -> void:
 	if is_instance_valid(_terrain_mesh_instance):
 		_terrain_mesh_instance.free()
 
-	var corner_width: int = _world.width + 1
-	var corner_height: int = _world.height + 1
+	var corner_width: int = _visual_sample_height_columns
+	var corner_height: int = _visual_sample_height.size() / corner_width
 	var corner_positions: PackedVector3Array = PackedVector3Array()
 	var corner_normals: PackedVector3Array = PackedVector3Array()
 	var corner_colors: PackedColorArray = PackedColorArray()
@@ -1986,20 +1977,20 @@ func _build_terrain() -> void:
 	for y in range(corner_height):
 		for x in range(corner_width):
 			var corner_index: int = y * corner_width + x
-			corner_positions[corner_index] = _terrain_corner_position(x, y)
-			corner_colors[corner_index] = _terrain_corner_color(x, y)
-			corner_uvs[corner_index] = Vector2(
-				float(x) / float(maxi(_world.width, 1)),
-				float(y) / float(maxi(_world.height, 1))
+			var position_grid := Vector2(x, y) / float(CREATURE_VISUAL_HEIGHT_SUBDIVISIONS)
+			corner_positions[corner_index] = Vector3(
+				position_grid.x * cell_size, _visual_sample_height[corner_index], position_grid.y * cell_size
 			)
+			corner_colors[corner_index] = _terrain_corner_color(x, y)
+			corner_uvs[corner_index] = Vector2(_world.get_height_at_position(position_grid), 0.0)
 
 	for y in range(corner_height):
 		for x in range(corner_width):
 			var corner_index: int = y * corner_width + x
 			var left_index: int = y * corner_width + maxi(x - 1, 0)
-			var right_index: int = y * corner_width + mini(x + 1, _world.width)
+			var right_index: int = y * corner_width + mini(x + 1, corner_width - 1)
 			var top_index: int = maxi(y - 1, 0) * corner_width + x
-			var bottom_index: int = mini(y + 1, _world.height) * corner_width + x
+			var bottom_index: int = mini(y + 1, corner_height - 1) * corner_width + x
 			var tangent_x: Vector3 = corner_positions[right_index] - corner_positions[left_index]
 			var tangent_z: Vector3 = corner_positions[bottom_index] - corner_positions[top_index]
 			var normal: Vector3 = tangent_z.cross(tangent_x).normalized()
@@ -2012,8 +2003,8 @@ func _build_terrain() -> void:
 	var colors: PackedColorArray = PackedColorArray()
 	var uvs: PackedVector2Array = PackedVector2Array()
 
-	for y in range(_world.height):
-		for x in range(_world.width):
+	for y in range(corner_height - 1):
+		for x in range(corner_width - 1):
 			var top_left_index: int = y * corner_width + x
 			var bottom_left_index: int = (y + 1) * corner_width + x
 			var bottom_right_index: int = (y + 1) * corner_width + x + 1
@@ -2056,7 +2047,7 @@ func _build_terrain() -> void:
 				uvs
 			)
 
-	_add_terrain_skirt(
+	_extend_ocean(
 		corner_positions,
 		corner_uvs,
 		corner_width,
@@ -2078,24 +2069,17 @@ func _build_terrain() -> void:
 
 	var material: ShaderMaterial = ShaderMaterial.new()
 	material.shader = TerrainShader
-	material.set_shader_parameter("deep_color", Color(0.018, 0.16, 0.30, 1.0))
-	material.set_shader_parameter("shallow_color", Color(0.08, 0.58, 0.72, 1.0))
-	material.set_shader_parameter("foam_color", Color(0.80, 0.95, 0.88, 1.0))
 
 	_terrain_mesh_instance = MeshInstance3D.new()
 	_terrain_mesh_instance.name = "ContinuousEcologicalGrid"
 	_terrain_mesh_instance.mesh = mesh
 	_terrain_mesh_instance.material_override = material
-	_terrain_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_terrain_mesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	add_child(_terrain_mesh_instance)
 
 func _rebuild_height_cache() -> void:
 	if _world == null:
 		return
-	_visual_cell_height.resize(_world.width * _world.height)
-	for y in range(_world.height):
-		for x in range(_world.width):
-			_visual_cell_height[y * _world.width + x] = _height_for_cell(x, y)
 	var sample_width: int = (
 		_world.width * CREATURE_VISUAL_HEIGHT_SUBDIVISIONS + 1
 	)
@@ -2112,9 +2096,20 @@ func _rebuild_height_cache() -> void:
 			var grid_x: float = float(sample_x) / float(
 				CREATURE_VISUAL_HEIGHT_SUBDIVISIONS
 			)
-			_visual_sample_height[
-				sample_y * sample_width + sample_x
-			] = _height_at_grid_position(Vector2(grid_x, grid_y))
+			var point := Vector2(grid_x, grid_y)
+			var height: float = _height_at_grid_position(point)
+			# Coast triangles can interpolate the sea floor even on the beach side.
+			if height < SEA_LEVEL and _touches_ocean(point):
+				height = SEA_LEVEL
+			_visual_sample_height[sample_y * sample_width + sample_x] = height
+
+
+func _touches_ocean(point: Vector2) -> bool:
+	for y: int in range(floori(point.y), mini(ceili(point.y) + 1, _world.height)):
+		for x: int in range(floori(point.x), mini(ceili(point.x) + 1, _world.width)):
+			if _world.get_terrain_at(x, y) == WorldGridScript.TerrainType.OCEAN:
+				return true
+	return point.x >= _world.width or point.y >= _world.height
 
 
 func _cached_height_at_grid_position(p_grid_position: Vector2) -> float:
@@ -2153,55 +2148,38 @@ func _cached_height_at_grid_position(p_grid_position: Vector2) -> float:
 	var y1: int = mini(y0 + 1, row_count - 1)
 	var tx: float = sample_x - float(x0)
 	var ty: float = sample_y - float(y0)
-	var top: float = lerpf(
-		_visual_sample_height[y0 * _visual_sample_height_columns + x0],
-		_visual_sample_height[y0 * _visual_sample_height_columns + x1],
-		tx
-	)
-	var bottom: float = lerpf(
-		_visual_sample_height[y1 * _visual_sample_height_columns + x0],
-		_visual_sample_height[y1 * _visual_sample_height_columns + x1],
-		tx
-	)
-	return lerpf(top, bottom, ty)
-
-func _cached_height_for_cell(p_x: int, p_y: int) -> float:
-	if _world == null:
-		return 0.0
-	var x: int = clampi(p_x, 0, maxi(_world.width - 1, 0))
-	var y: int = clampi(p_y, 0, maxi(_world.height - 1, 0))
-	var index: int = y * _world.width + x
-	if index < 0 or index >= _visual_cell_height.size():
-		return _height_for_cell(x, y)
-	return _visual_cell_height[index]
+	# Same top-left to bottom-right diagonal as the visible triangles.
+	var a: float = _visual_sample_height[y0 * _visual_sample_height_columns + x0]
+	var c: float = _visual_sample_height[y1 * _visual_sample_height_columns + x1]
+	if tx > ty:
+		var b: float = _visual_sample_height[y0 * _visual_sample_height_columns + x1]
+		return a * (1.0 - tx) + b * (tx - ty) + c * ty
+	var d: float = _visual_sample_height[y1 * _visual_sample_height_columns + x0]
+	return a * (1.0 - ty) + d * (ty - tx) + c * tx
 
 
 func _build_resources() -> void:
-	if is_instance_valid(_resource_multimesh_instance):
-		_resource_multimesh_instance.free()
-
-	var habitat_mesh: ArrayMesh = _create_habitat_mesh()
+	for habitat: MultiMeshInstance3D in _habitats:
+		habitat.free()
+	_habitats.clear()
 	var habitat_material: ShaderMaterial = ShaderMaterial.new()
 	habitat_material.shader = VegetationShader
-	habitat_material.set_shader_parameter("sway_strength", 0.042)
-	habitat_material.set_shader_parameter("sway_speed", 1.15)
-
-	var multimesh: MultiMesh = MultiMesh.new()
-	multimesh.transform_format = MultiMesh.TRANSFORM_3D
-	multimesh.use_colors = true
-	multimesh.instance_count = 0
-	multimesh.visible_instance_count = 0
-	multimesh.mesh = habitat_mesh
-
-	_resource_multimesh_instance = MultiMeshInstance3D.new()
-	_resource_multimesh_instance.name = "RenewableFoodInstances"
-	_resource_multimesh_instance.multimesh = multimesh
-	_resource_multimesh_instance.material_override = habitat_material
-	_resource_multimesh_instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(_resource_multimesh_instance)
+	for kind: int in range(HABITAT_CACTUS + 1):
+		var multimesh := MultiMesh.new()
+		multimesh.transform_format = MultiMesh.TRANSFORM_3D
+		multimesh.use_colors = true
+		multimesh.mesh = _create_habitat_mesh(kind)
+		var instance := MultiMeshInstance3D.new()
+		instance.name = "RenewableFoodInstances" if kind == HABITAT_FOOD else "Habitat%d" % kind
+		instance.multimesh = multimesh
+		instance.material_override = habitat_material
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
+		add_child(instance)
+		_habitats.append(instance)
 
 
 func _build_creatures() -> void:
+	_build_detailed_creature_pool()
 	if is_instance_valid(_creature_multimesh_instance):
 		_creature_multimesh_instance.free()
 	if is_instance_valid(_creature_lod1_multimesh_instance):
@@ -2232,6 +2210,99 @@ func _build_creatures() -> void:
 	)
 
 
+func _build_detailed_creature_pool() -> void:
+	_clear_detailed_creatures()
+	for index in range(maxi(max_detailed_creatures, 0)):
+		var rig: DetailedCreatureRigScript = DetailedCreatureRigScript.new()
+		rig.name = "DetailedCreature%d" % index
+		rig.life_form = _life_form
+		rig.visible = false
+		add_child(rig)
+		_detailed_creature_rigs.append(rig)
+
+
+func _clear_detailed_creatures() -> void:
+	for rig: DetailedCreatureRigScript in _detailed_creature_rigs:
+		if is_instance_valid(rig):
+			rig.free()
+	_detailed_creature_rigs.clear()
+	_detailed_creature_ids.clear()
+
+
+func _update_detailed_creatures() -> void:
+	_detailed_creature_ids.clear()
+	if _creatures == null or _detailed_creature_rigs.is_empty():
+		return
+	var camera: Camera3D = _get_active_camera()
+	var close_view: bool = (
+		camera != null
+		and camera.projection == Camera3D.PROJECTION_ORTHOGONAL
+		and camera.size <= detailed_creature_zoom
+	)
+	var selected_alive: bool = _selected_creature_is_alive()
+	var candidates: Array[CreatureStateScript] = []
+	for creature: CreatureStateScript in _creatures.creatures:
+		if creature == null or not creature.alive:
+			continue
+		var slot: int = _visual_slot_by_id.get(creature.id, -1)
+		if slot < 0 or int(_visual_visible[slot]) == 0:
+			continue
+		if close_view and int(_visual_lods[slot]) == CREATURE_LOD0:
+			candidates.append(creature)
+		elif selected_alive and creature.id == _selected_creature_id:
+			candidates.append(creature)
+
+	candidates.sort_custom(
+		func(a: CreatureStateScript, b: CreatureStateScript) -> bool:
+			if a.id == _selected_creature_id:
+				return true
+			if b.id == _selected_creature_id:
+				return false
+			return a.id < b.id
+	)
+	var pool_limit: int = mini(candidates.size(), _detailed_creature_rigs.size())
+	for index in range(_detailed_creature_rigs.size()):
+		var rig: DetailedCreatureRigScript = _detailed_creature_rigs[index]
+		if index >= pool_limit:
+			rig.visible = false
+			continue
+		var creature: CreatureStateScript = candidates[index]
+		var slot: int = _visual_slot_by_id.get(creature.id, -1)
+		if slot < 0:
+			rig.visible = false
+			continue
+		_detailed_creature_ids[creature.id] = true
+		var presentation: Dictionary = CreaturePresentationScript.describe(creature)
+		var attention_position: Variant = null
+		var attention_id: int = int(presentation.get("attention_id", -1))
+		if attention_id >= 0:
+			var attention_slot: int = _visual_slot_by_id.get(attention_id, -1)
+			if attention_slot >= 0:
+				attention_position = _visual_world_position(
+					_sample_visual_position(
+						attention_slot,
+						_visual_clock_seconds
+					),
+					0.0
+				)
+		rig.set_tint(_visual_cached_colors[slot])
+		rig.sync_pose(
+			creature,
+			_visual_creature_transform(slot, 0.0),
+			presentation,
+			_visual_clock_seconds,
+			attention_position
+		)
+
+
+func get_detailed_creature_ids() -> Array[int]:
+	var result: Array[int] = []
+	for creature_id: int in _detailed_creature_ids:
+		result.append(creature_id)
+	result.sort()
+	return result
+
+
 func _build_creature_lod_surface(
 	p_name: String,
 	p_mesh: ArrayMesh,
@@ -2254,11 +2325,34 @@ func _build_creature_lod_surface(
 	instance.name = p_name
 	instance.multimesh = multimesh
 	instance.material_override = p_material
-	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_DOUBLE_SIDED
 	instance.set_meta("creature_lod", p_lod)
 	instance.visible = false
 	add_child(instance)
 	return instance
+
+func set_creatures_visible(p_visible: bool) -> void:
+	_creatures_visible = p_visible
+	if _creature_multimesh_instance != null:
+		_creature_multimesh_instance.visible = p_visible and (
+			_creature_multimesh_instance.multimesh.visible_instance_count > 0
+		)
+	if _creature_lod1_multimesh_instance != null:
+		_creature_lod1_multimesh_instance.visible = p_visible and (
+			_creature_lod1_multimesh_instance.multimesh.visible_instance_count > 0
+		)
+	if _creature_lod2_multimesh_instance != null:
+		_creature_lod2_multimesh_instance.visible = p_visible and (
+			_creature_lod2_multimesh_instance.multimesh.visible_instance_count > 0
+		)
+	for rig: DetailedCreatureRigScript in _detailed_creature_rigs:
+		if is_instance_valid(rig):
+			rig.visible = false
+	_detailed_creature_ids.clear()
+	_update_selection_marker()
+
+func are_creatures_visible() -> bool:
+	return _creatures_visible
 
 
 func _mesh_triangle_count(p_mesh: Mesh) -> int:
@@ -2272,46 +2366,20 @@ func _mesh_triangle_count(p_mesh: Mesh) -> int:
 	return triangles
 
 
-func _terrain_corner_position(p_x: int, p_y: int) -> Vector3:
-	var jitter_x: float = 0.0
-	var jitter_z: float = 0.0
-	if p_x > 0 and p_x < _world.width:
-		jitter_x = (_hash_unit(p_x, p_y, 0x67D2B48B) - 0.5) * 0.18
-	if p_y > 0 and p_y < _world.height:
-		jitter_z = (_hash_unit(p_x, p_y, 0x2A4C91E7) - 0.5) * 0.18
-
-	var grid_position: Vector2 = Vector2(
-		float(p_x) + jitter_x,
-		float(p_y) + jitter_z
-	)
-	var sample_offset: float = 0.24
-	var sampled_height: float = 0.0
-	sampled_height += _height_at_grid_position(grid_position + Vector2(-sample_offset, -sample_offset))
-	sampled_height += _height_at_grid_position(grid_position + Vector2(sample_offset, -sample_offset))
-	sampled_height += _height_at_grid_position(grid_position + Vector2(-sample_offset, sample_offset))
-	sampled_height += _height_at_grid_position(grid_position + Vector2(sample_offset, sample_offset))
-	return Vector3(
-		grid_position.x * cell_size,
-		sampled_height * 0.25,
-		grid_position.y * cell_size
-	)
-
-
 func _terrain_corner_color(p_x: int, p_y: int) -> Color:
 	var land_color: Color = Color.BLACK
 	var water_color: Color = Color.BLACK
 	var land_count: int = 0
 	var water_count: int = 0
 
-	for offset_y in range(-1, 1):
-		for offset_x in range(-1, 1):
-			var cell_x: int = p_x + offset_x
-			var cell_y: int = p_y + offset_y
+	var subdivisions: int = CREATURE_VISUAL_HEIGHT_SUBDIVISIONS
+	for cell_y in range((p_y - 1) / subdivisions, p_y / subdivisions + 1):
+		for cell_x in range((p_x - 1) / subdivisions, p_x / subdivisions + 1):
 			if not _world.in_bounds(cell_x, cell_y):
 				continue
 
 			var terrain_type: int = _world.get_terrain_at(cell_x, cell_y)
-			var terrain_color: Color = _terrain_color(terrain_type)
+			var terrain_color: Color = _terrain_color(terrain_type, _world.index_at(cell_x, cell_y))
 			if terrain_type == WorldGridScript.TerrainType.OCEAN or terrain_type == WorldGridScript.TerrainType.FRESH_WATER:
 				water_color += terrain_color
 				water_count += 1
@@ -2340,7 +2408,7 @@ func _terrain_corner_color(p_x: int, p_y: int) -> Color:
 		)
 		- 0.5
 	)
-	var variation: float = 0.97 + broad_variation * 0.20
+	var variation: float = 0.97 + broad_variation * 0.21 + _hash_unit(p_x, p_y, 475) * 0.055
 	return Color(
 		blended_color.r * variation,
 		blended_color.g * variation,
@@ -2349,7 +2417,7 @@ func _terrain_corner_color(p_x: int, p_y: int) -> Color:
 	)
 
 
-func _add_terrain_skirt(
+func _extend_ocean(
 	p_corner_positions: PackedVector3Array,
 	p_corner_uvs: PackedVector2Array,
 	p_corner_width: int,
@@ -2358,241 +2426,76 @@ func _add_terrain_skirt(
 	p_colors: PackedColorArray,
 	p_uvs: PackedVector2Array
 ) -> void:
-	var bottom_drop: float = 0.52
-	var side_color: Color = Color(0.04, 0.15, 0.23, 1.0)
-
-	_add_skirt_segment_strip(
-		0,
-		1,
-		_world.width,
-		p_corner_positions,
-		p_corner_uvs,
-		p_corner_width,
-		bottom_drop,
-		side_color,
-		p_vertices,
-		p_normals,
-		p_colors,
-		p_uvs
-	)
-	_add_skirt_segment_strip(
-		_world.height * p_corner_width,
-		_world.height * p_corner_width + 1,
-		_world.width,
-		p_corner_positions,
-		p_corner_uvs,
-		p_corner_width,
-		bottom_drop,
-		side_color,
-		p_vertices,
-		p_normals,
-		p_colors,
-		p_uvs
-	)
-
-	_add_skirt_column_strip(
-		0,
-		p_corner_width,
-		_world.height,
-		p_corner_positions,
-		p_corner_uvs,
-		p_corner_width,
-		bottom_drop,
-		side_color,
-		p_vertices,
-		p_normals,
-		p_colors,
-		p_uvs
-	)
-	_add_skirt_column_strip(
-		_world.width,
-		p_corner_width + _world.width,
-		_world.height,
-		p_corner_positions,
-		p_corner_uvs,
-		p_corner_width,
-		bottom_drop,
-		side_color,
-		p_vertices,
-		p_normals,
-		p_colors,
-		p_uvs
-	)
+	var rows: int = p_corner_positions.size() / p_corner_width - 1
+	var last: int = p_corner_positions.size() - 1
+	var corners: Array[int] = [0, p_corner_width - 1, last, rows * p_corner_width, 0]
+	var strides: Array[int] = [1, p_corner_width, -1, -p_corner_width]
+	for side: int in range(4):
+		for i: int in range(corners[side], corners[side + 1], strides[side]):
+			var j: int = i + strides[side]
+			var a: Vector3 = p_corner_positions[i]
+			var b: Vector3 = p_corner_positions[j]
+			var outer_a: Vector3 = _open_sea(a)
+			var outer_b: Vector3 = _open_sea(b)
+			var deep := Vector2(-10.0, 0.0)
+			_add_terrain_triangle(a, outer_b, outer_a, Color.WHITE, Color.WHITE, Color.WHITE,
+				p_corner_uvs[i], deep, deep, p_vertices, p_normals, p_colors, p_uvs)
+			_add_terrain_triangle(a, b, outer_b, Color.WHITE, Color.WHITE, Color.WHITE,
+				p_corner_uvs[i], p_corner_uvs[j], deep, p_vertices, p_normals, p_colors, p_uvs)
 
 
-func _add_skirt_segment_strip(
-	p_first_index: int,
-	p_next_index: int,
-	p_count: int,
-	p_corner_positions: PackedVector3Array,
-	p_corner_uvs: PackedVector2Array,
-	p_corner_width: int,
-	p_bottom_drop: float,
-	p_side_color: Color,
-	p_vertices: PackedVector3Array,
-	p_normals: PackedVector3Array,
-	p_colors: PackedColorArray,
-	p_uvs: PackedVector2Array
-) -> void:
-	for i in range(p_count):
-		var index_a: int = p_first_index + i
-		var index_b: int = p_next_index + i
-		var top_a: Vector3 = p_corner_positions[index_a]
-		var top_b: Vector3 = p_corner_positions[index_b]
-		_add_terrain_quad(
-			top_a,
-			top_b,
-			top_b - Vector3(0.0, p_bottom_drop, 0.0),
-			top_a - Vector3(0.0, p_bottom_drop, 0.0),
-			p_side_color,
-			p_side_color,
-			p_corner_uvs[index_a],
-			p_corner_uvs[index_b],
-			p_vertices,
-			p_normals,
-			p_colors,
-			p_uvs
-		)
+func _open_sea(p_edge: Vector3) -> Vector3:
+	var center := Vector3(_world.width * cell_size * 0.5, SEA_LEVEL, _world.height * cell_size * 0.5)
+	var direction := Vector3(p_edge.x - center.x, 0.0, p_edge.z - center.z)
+	return center + direction + direction.normalized() * 480.0
 
 
-func _add_skirt_column_strip(
-	p_first_index: int,
-	p_next_index: int,
-	p_count: int,
-	p_corner_positions: PackedVector3Array,
-	p_corner_uvs: PackedVector2Array,
-	p_corner_width: int,
-	p_bottom_drop: float,
-	p_side_color: Color,
-	p_vertices: PackedVector3Array,
-	p_normals: PackedVector3Array,
-	p_colors: PackedColorArray,
-	p_uvs: PackedVector2Array
-) -> void:
-	for i in range(p_count):
-		var index_a: int = p_first_index + i * p_corner_width
-		var index_b: int = p_next_index + i * p_corner_width
-		var top_a: Vector3 = p_corner_positions[index_a]
-		var top_b: Vector3 = p_corner_positions[index_b]
-		_add_terrain_quad(
-			top_b,
-			top_a,
-			top_a - Vector3(0.0, p_bottom_drop, 0.0),
-			top_b - Vector3(0.0, p_bottom_drop, 0.0),
-			p_side_color,
-			p_side_color,
-			p_corner_uvs[index_b],
-			p_corner_uvs[index_a],
-			p_vertices,
-			p_normals,
-			p_colors,
-			p_uvs
-		)
-
-
-func _create_habitat_mesh() -> ArrayMesh:
-	var vertices: PackedVector3Array = PackedVector3Array()
-	var normals: PackedVector3Array = PackedVector3Array()
-	var colors: PackedColorArray = PackedColorArray()
-	var uv2s: PackedVector2Array = PackedVector2Array()
-
-	_add_low_poly_disc(
-		Vector3(0.0, 0.012, 0.08),
-		0.62,
-		0.43,
-		5,
-		3.0,
-		vertices,
-		normals,
-		colors,
-		uv2s
-	)
-	_add_tapered_column(
-		Vector3.ZERO,
-		0.92,
-		0.15,
-		0.09,
-		5,
-		1.0,
-		vertices,
-		normals,
-		colors,
-		uv2s
-	)
-	_add_low_poly_ellipsoid(
-		Vector3(0.0, 1.08, 0.0),
-		Vector3(0.56, 0.51, 0.50),
-		5,
-		0.0,
-		vertices,
-		normals,
-		colors,
-		uv2s
-	)
-	_add_low_poly_ellipsoid(
-		Vector3(-0.38, 0.91, 0.09),
-		Vector3(0.34, 0.34, 0.37),
-		4,
-		0.0,
-		vertices,
-		normals,
-		colors,
-		uv2s
-	)
-	_add_low_poly_ellipsoid(
-		Vector3(0.36, 0.90, -0.07),
-		Vector3(0.36, 0.35, 0.37),
-		4,
-		0.0,
-		vertices,
-		normals,
-		colors,
-		uv2s
-	)
-
-	_add_tagged_triangle(
-		Vector3(-0.35, 0.04, 0.0),
-		Vector3(-0.06, 0.88, -0.03),
-		Vector3(-0.51, 0.84, 0.02),
-		4.0,
-		Vector3.UP,
-		vertices,
-		normals,
-		colors,
-		uv2s
-	)
-	_add_tagged_triangle(
-		Vector3(0.36, 0.04, 0.0),
-		Vector3(0.52, 0.83, 0.03),
-		Vector3(0.07, 0.77, -0.02),
-		4.0,
-		Vector3.UP,
-		vertices,
-		normals,
-		colors,
-		uv2s
-	)
-	_add_tagged_triangle(
-		Vector3(-0.03, 0.03, -0.35),
-		Vector3(0.00, 0.78, -0.49),
-		Vector3(0.31, 0.70, -0.19),
-		4.0,
-		Vector3.UP,
-		vertices,
-		normals,
-		colors,
-		uv2s
-	)
-	_add_tetrahedron(
-		Vector3(-0.22, 1.18, 0.31),
-		0.12,
-		2.0,
-		vertices,
-		normals,
-		colors,
-		uv2s
-	)
-	return _mesh_from_buffers(vertices, normals, colors, uv2s)
+func _create_habitat_mesh(kind: int) -> ArrayMesh:
+	var v := PackedVector3Array()
+	var n := PackedVector3Array()
+	var c := PackedColorArray()
+	var uv := PackedVector2Array()
+	# UV2.y: foliage, wood, fruit, stone, blade, flower.
+	match kind:
+		HABITAT_TREE, HABITAT_ACACIA:
+			var flat: bool = kind == HABITAT_ACACIA
+			_add_tapered_column(Vector3.DOWN * 0.3, 1.85, 0.19, 0.10, 6, 1, v,n,c,uv)
+			var crown := Vector3(1.25, 0.46, 1.1) if flat else Vector3(0.98, 1.04, 0.98)
+			_add_ringed_low_poly_ellipsoid(Vector3(0,1.82,0), crown, 7, 0, v,n,c,uv)
+			for i: int in 3:
+				var offset := Vector3(0.58, -0.25, 0).rotated(Vector3.UP, i * TAU / 3.0)
+				_add_ringed_low_poly_ellipsoid(Vector3(0,1.72,0) + offset, crown * 0.72, 6, 0, v,n,c,uv)
+		HABITAT_PINE:
+			_add_tapered_column(Vector3.DOWN * 0.32, 1.4, 0.18, 0.1, 5, 1, v,n,c,uv)
+			for i: int in 3:
+				_add_tapered_column(Vector3.UP * (0.52 + i * 0.54), 1.37, 0.91 - i * 0.16, 0.01, 7, 0, v,n,c,uv)
+		HABITAT_ROCK:
+			_add_ringed_low_poly_ellipsoid(Vector3(0,0.29,0), Vector3(0.76,0.85,0.63), 5, 3, v,n,c,uv)
+			_add_ringed_low_poly_ellipsoid(Vector3(0.52,0.12,0.21), Vector3(0.45,0.51,0.5), 5, 3, v,n,c,uv)
+		HABITAT_CACTUS:
+			_add_ringed_low_poly_ellipsoid(Vector3(0,0.68,0), Vector3(0.33,1.05,0.33), 6, 0, v,n,c,uv)
+			for side: int in [-1,1]:
+				var point := Vector3(side * 0.35, 0.79 + side * 0.18, 0)
+				_add_ringed_low_poly_ellipsoid(point, Vector3(0.21,0.41,0.21), 5, 0, v,n,c,uv)
+			_add_low_poly_ellipsoid(Vector3(0,1.67,0), Vector3(0.16,0.13,0.15), 5, 5, v,n,c,uv)
+		HABITAT_BUSH, HABITAT_FOOD:
+			_add_ringed_low_poly_ellipsoid(Vector3(0,0.28,0), Vector3(0.77,0.65,0.72), 7, 0, v,n,c,uv)
+			if kind == HABITAT_FOOD:
+				for i: int in 4:
+					var fruit := Vector3(0.46,0.71,0).rotated(Vector3.UP, i * TAU / 4.0)
+					_add_low_poly_ellipsoid(fruit, Vector3.ONE * 0.21, 6, 2, v,n,c,uv)
+		HABITAT_GRASS, HABITAT_DRY, HABITAT_REEDS:
+			for i: int in 8:
+				var angle: float = TAU * i / 8.0
+				var start := Vector3(0.11,-0.14,0).rotated(Vector3.UP, angle)
+				var width := Vector3(0,0,0.12).rotated(Vector3.UP, angle)
+				var tip := Vector3(0.42,0.48 + 0.23 * sin(i * 4.0),0).rotated(Vector3.UP, angle)
+				_add_tagged_triangle(start - width, start + width, tip, 4, Vector3.UP, v,n,c,uv)
+				if kind == HABITAT_REEDS and i % 3 == 0:
+					_add_tapered_column(tip * 0.62, 0.5, 0.045, 0.04, 4, 1, v,n,c,uv)
+				elif kind == HABITAT_GRASS and i % 3 == 0:
+					_add_low_poly_ellipsoid(tip, Vector3(0.12,0.09,0.12), 5, 5, v,n,c,uv)
+	return _mesh_from_buffers(v,n,c,uv)
 
 
 func _create_creature_mesh() -> ArrayMesh:
@@ -3283,25 +3186,6 @@ func _add_low_poly_disc(
 		)
 
 
-func _add_tetrahedron(
-	p_center: Vector3,
-	p_radius: float,
-	p_role: float,
-	p_vertices: PackedVector3Array,
-	p_normals: PackedVector3Array,
-	p_colors: PackedColorArray,
-	p_uv2s: PackedVector2Array
-) -> void:
-	var top: Vector3 = p_center + Vector3.UP * p_radius
-	var left: Vector3 = p_center + Vector3(-p_radius, -p_radius * 0.4, 0.0)
-	var right: Vector3 = p_center + Vector3(p_radius, -p_radius * 0.4, 0.0)
-	var front: Vector3 = p_center + Vector3(0.0, -p_radius * 0.4, p_radius)
-	_add_tagged_triangle_oriented_from_center(top, left, right, p_role, p_center, p_vertices, p_normals, p_colors, p_uv2s)
-	_add_tagged_triangle_oriented_from_center(top, right, front, p_role, p_center, p_vertices, p_normals, p_colors, p_uv2s)
-	_add_tagged_triangle_oriented_from_center(top, front, left, p_role, p_center, p_vertices, p_normals, p_colors, p_uv2s)
-	_add_tagged_triangle_oriented_from_center(left, front, right, p_role, p_center, p_vertices, p_normals, p_colors, p_uv2s)
-
-
 func _add_tagged_quad(
 	p_a: Vector3,
 	p_b: Vector3,
@@ -3375,11 +3259,12 @@ func _add_tagged_triangle(
 	p_uv2s: PackedVector2Array
 ) -> void:
 	var normal: Vector3 = (p_b - p_a).cross(p_c - p_a).normalized()
-	if p_normal_hint.length_squared() > 0.0 and normal.dot(p_normal_hint) < 0.0:
+	var reverse: bool = normal.dot(p_normal_hint) >= 0.0
+	if not reverse:
 		normal = -normal
 	p_vertices.append(p_a)
-	p_vertices.append(p_b)
-	p_vertices.append(p_c)
+	p_vertices.append(p_c if reverse else p_b)
+	p_vertices.append(p_b if reverse else p_c)
 	p_normals.append(normal)
 	p_normals.append(normal)
 	p_normals.append(normal)
@@ -3416,52 +3301,6 @@ func _mesh_from_buffers(
 	return mesh
 
 
-func _add_terrain_quad(
-	p_a: Vector3,
-	p_b: Vector3,
-	p_c: Vector3,
-	p_d: Vector3,
-	p_color_a: Color,
-	p_color_b: Color,
-	p_uv_a: Vector2,
-	p_uv_b: Vector2,
-	p_vertices: PackedVector3Array,
-	p_normals: PackedVector3Array,
-	p_colors: PackedColorArray,
-	p_uvs: PackedVector2Array
-) -> void:
-	_add_terrain_triangle(
-		p_a,
-		p_b,
-		p_c,
-		p_color_a,
-		p_color_b,
-		p_color_b,
-		p_uv_a,
-		p_uv_b,
-		p_uv_b,
-		p_vertices,
-		p_normals,
-		p_colors,
-		p_uvs
-	)
-	_add_terrain_triangle(
-		p_a,
-		p_c,
-		p_d,
-		p_color_a,
-		p_color_b,
-		p_color_a,
-		p_uv_a,
-		p_uv_b,
-		p_uv_a,
-		p_vertices,
-		p_normals,
-		p_colors,
-		p_uvs
-	)
-
-
 func _add_terrain_triangle(
 	p_a: Vector3,
 	p_b: Vector3,
@@ -3477,22 +3316,20 @@ func _add_terrain_triangle(
 	p_colors: PackedColorArray,
 	p_uvs: PackedVector2Array
 ) -> void:
-	var normal: Vector3 = (p_b - p_a).cross(p_c - p_a).normalized()
-	if normal.y < 0.0 and absf(normal.y) > absf(normal.x) + absf(normal.z):
-		normal = -normal
+	var normal: Vector3 = Vector3.UP
 
 	p_vertices.append(p_a)
-	p_vertices.append(p_b)
 	p_vertices.append(p_c)
+	p_vertices.append(p_b)
 	p_normals.append(normal)
 	p_normals.append(normal)
 	p_normals.append(normal)
 	p_colors.append(p_color_a)
-	p_colors.append(p_color_b)
 	p_colors.append(p_color_c)
+	p_colors.append(p_color_b)
 	p_uvs.append(p_uv_a)
-	p_uvs.append(p_uv_b)
 	p_uvs.append(p_uv_c)
+	p_uvs.append(p_uv_b)
 
 
 func _add_smooth_terrain_triangle(
@@ -3514,27 +3351,18 @@ func _add_smooth_terrain_triangle(
 	p_uvs: PackedVector2Array
 ) -> void:
 	p_vertices.append(p_a)
-	p_vertices.append(p_b)
 	p_vertices.append(p_c)
-	p_normals.append(p_normal_a)
-	p_normals.append(p_normal_b)
-	p_normals.append(p_normal_c)
+	p_vertices.append(p_b)
+	var face: Vector3 = (p_b - p_a).cross(p_c - p_a).normalized()
+	p_normals.append(p_normal_a.lerp(face, 0.74).normalized())
+	p_normals.append(p_normal_c.lerp(face, 0.74).normalized())
+	p_normals.append(p_normal_b.lerp(face, 0.74).normalized())
 	p_colors.append(p_color_a)
-	p_colors.append(p_color_b)
 	p_colors.append(p_color_c)
+	p_colors.append(p_color_b)
 	p_uvs.append(p_uv_a)
-	p_uvs.append(p_uv_b)
 	p_uvs.append(p_uv_c)
-
-
-func _height_for_corner(p_x: int, p_y: int) -> float:
-	return _height_at_grid_position(Vector2(float(p_x), float(p_y)))
-
-
-func _height_for_cell(p_x: int, p_y: int) -> float:
-	return _height_at_grid_position(
-		Vector2(float(p_x) + 0.5, float(p_y) + 0.5)
-	)
+	p_uvs.append(p_uv_b)
 
 
 func _height_at_grid_position(p_grid_position: Vector2) -> float:
@@ -3546,12 +3374,39 @@ func _height_at_grid_position(p_grid_position: Vector2) -> float:
 	)
 
 
-func _terrain_color(p_terrain_type: int) -> Color:
+func _terrain_color(p_terrain_type: int, p_index: int = -1) -> Color:
+	if p_terrain_type == WorldGridScript.TerrainType.BEACH:
+		return Color("ffda8e")
+	if p_index >= 0:
+		match _world.biome_ids[p_index]:
+			Biome.TEMPERATE_FOREST:
+				return Color("5bb269")
+			Biome.GRASSLAND:
+				return Color("91d962")
+			Biome.SAVANNA:
+				return Color("edb653")
+			Biome.MARSH, Biome.WETLAND:
+				return Color("4ab99a")
+			Biome.SEMIARID:
+				return Color("e58951")
+			Biome.TUNDRA:
+				return Color("9cae9b")
+			Biome.TAIGA:
+				return Color("3c7e68")
+			Biome.SWAMP:
+				return Color("367a67")
+			Biome.STONY_DESERT:
+				return Color("bc7a57")
+			Biome.TROPICAL_COAST:
+				return Color("68bf69")
+			Biome.ROCKY_HIGHLANDS:
+				var high: float = smoothstep(0.28, 0.53, _world.height_field[p_index])
+				return Color("8ba868").lerp(Color("998391"), high)
+			Biome.ALPINE, Biome.COLD:
+				return Color("9fb9df").lerp(Color("eaf5ff"), smoothstep(0.54, 0.82, _world.height_field[p_index]))
 	match p_terrain_type:
 		WorldGridScript.TerrainType.OCEAN:
 			return Color(0.035, 0.20, 0.34)
-		WorldGridScript.TerrainType.BEACH:
-			return Color(0.86, 0.72, 0.40)
 		WorldGridScript.TerrainType.FOREST:
 			return Color(0.14, 0.43, 0.18)
 		WorldGridScript.TerrainType.DRYLAND:
@@ -3563,76 +3418,38 @@ func _terrain_color(p_terrain_type: int) -> Color:
 
 
 func _habitat_kind(p_x: int, p_y: int) -> int:
-	var terrain_type: int = _world.get_terrain_at(p_x, p_y)
-	if terrain_type == WorldGridScript.TerrainType.OCEAN or terrain_type == WorldGridScript.TerrainType.FRESH_WATER:
-		return HABITAT_NONE
-
-	var roll: float = _hash_unit(p_x, p_y, 0x57D4A3B9)
-	var index: int = _world.index_at(p_x, p_y)
-	var food_ratio: float = clampf(
-		_world.get_food(index) / maxf(_world.get_capacity(index), 0.001),
-		0.0,
-		1.0
-	)
-
-	match terrain_type:
-		WorldGridScript.TerrainType.FOREST:
-			if food_ratio > 0.14 and roll < 0.13:
-				return HABITAT_FOOD
-			if roll < 0.73:
-				return HABITAT_TREE
-			return HABITAT_BUSH if roll < 0.92 else HABITAT_NONE
-		WorldGridScript.TerrainType.GRASS:
-			if food_ratio > 0.12 and roll < 0.11:
-				return HABITAT_FOOD
-			if roll < 0.36:
-				return HABITAT_GRASS
-			if roll < 0.57:
-				return HABITAT_BUSH
-			return HABITAT_NONE
-		WorldGridScript.TerrainType.DRYLAND:
-			return HABITAT_DRY if roll < 0.34 else HABITAT_NONE
-		WorldGridScript.TerrainType.BEACH:
-			return HABITAT_DRY if roll < 0.10 else HABITAT_NONE
-		_:
-			return HABITAT_GRASS
+	return _world.habitat_layout.kind_at(_world, p_x, p_y)
 
 
 func _habitat_scale(p_kind: int, p_x: int, p_y: int) -> Vector3:
-	var variation: float = 0.88 + _hash_unit(p_x, p_y, 0x13EA5D71) * 0.24
-	match p_kind:
-		HABITAT_GRASS:
-			return Vector3(1.10, 0.50, 1.10) * variation
-		HABITAT_BUSH:
-			return Vector3(1.05, 0.78, 1.05) * variation
-		HABITAT_TREE:
-			return Vector3(0.96, 1.60, 0.96) * variation
-		HABITAT_FOOD:
-			return Vector3(0.94, 0.82, 0.94) * variation
-		_:
-			return Vector3(0.88, 0.52, 0.88) * variation
+	return _world.habitat_layout.scale_for(p_kind, p_x, p_y)
 
 
 func _habitat_color(p_kind: int, p_x: int, p_y: int) -> Color:
-	var variation: float = 0.88 + _hash_unit(p_x, p_y, 0xA4F13B7D) * 0.20
+	var variation: float = _hash_unit(p_x, p_y, 0xA4F13B7D)
 	var tint: Color
 	match p_kind:
 		HABITAT_GRASS:
-			tint = Color(0.50, 0.79, 0.24)
+			tint = Color("74ac38")
 		HABITAT_BUSH:
-			tint = Color(0.20, 0.57, 0.20)
+			tint = Color("76b947")
 		HABITAT_TREE:
-			tint = Color(0.10, 0.43, 0.16)
+			tint = Color("148568").lerp(Color("98cd44"), variation)
+		HABITAT_PINE:
+			tint = Color("146069").lerp(Color("43ae83"), variation)
+		HABITAT_ACACIA:
+			tint = Color("aa702a").lerp(Color("ffac32"), variation)
+		HABITAT_REEDS:
+			tint = Color("c0e360")
+		HABITAT_ROCK:
+			tint = Color("79728c").lerp(Color("c0b3a4"), variation)
+		HABITAT_CACTUS:
+			tint = Color("43b386")
 		HABITAT_FOOD:
 			tint = Color(0.27, 0.64, 0.21)
 		_:
-			tint = Color(0.68, 0.52, 0.24)
-	return Color(
-		tint.r * variation,
-		tint.g * variation,
-		tint.b * variation,
-		float(p_kind) / 4.0
-	)
+			tint = Color("ffe378")
+	return tint
 
 
 func _creature_color(
@@ -3682,39 +3499,12 @@ func _creature_transform(
 	p_phenotype: PhenotypeScript,
 	p_ground_height: float
 ) -> Transform3D:
-	var grid_x: float = clampf(p_creature.position.x, 0.0, float(_world.width))
-	var grid_z: float = clampf(p_creature.position.y, 0.0, float(_world.height))
-	var world_position: Vector3 = Vector3(
-		grid_x * cell_size,
-		p_ground_height + 0.045,
-		grid_z * cell_size
-	)
 	var yaw: float = 0.0
 	if p_creature.last_movement.length_squared() > 0.0001:
 		yaw = atan2(p_creature.last_movement.x, p_creature.last_movement.y)
-
-	var body_size: float = clampf(
-		p_phenotype.body_size,
-		PhenotypeScript.BODY_SIZE_MIN,
-		PhenotypeScript.BODY_SIZE_MAX
+	return _creature_transform_from_visual_with_ground(
+		p_creature.position, yaw, p_phenotype, p_ground_height
 	)
-	var fat_reserve: float = clampf(
-		p_phenotype.fat_reserve,
-		PhenotypeScript.NORMALIZED_MIN,
-		PhenotypeScript.NORMALIZED_MAX
-	)
-	var visual_height: float = CREATURE_BASE_VISUAL_SCALE * body_size
-	var visual_fullness: float = lerpf(0.82, 1.22, fat_reserve)
-	var basis: Basis = (
-		Basis.IDENTITY
-		.rotated(Vector3.UP, yaw)
-		.scaled(Vector3(
-			visual_height * visual_fullness,
-			visual_height,
-			visual_height * visual_fullness
-		))
-	)
-	return Transform3D(basis, world_position)
 
 func _creature_transform_from_visual(
 	p_grid_position: Vector2,
@@ -3726,7 +3516,7 @@ func _creature_transform_from_visual(
 		p_grid_position,
 		p_yaw,
 		p_phenotype,
-		_height_at_grid_position(p_grid_position),
+		_cached_height_at_grid_position(p_grid_position),
 		p_bob_offset
 	)
 
@@ -3754,27 +3544,7 @@ func _creature_transform_from_visual_with_ground(
 		p_ground_height + 0.045 + p_bob_offset,
 		visual_grid_position.y * cell_size
 	)
-	var body_size: float = clampf(
-		p_phenotype.body_size,
-		PhenotypeScript.BODY_SIZE_MIN,
-		PhenotypeScript.BODY_SIZE_MAX
-	)
-	var fat_reserve: float = clampf(
-		p_phenotype.fat_reserve,
-		PhenotypeScript.NORMALIZED_MIN,
-		PhenotypeScript.NORMALIZED_MAX
-	)
-	var visual_height: float = CREATURE_BASE_VISUAL_SCALE * body_size
-	var visual_fullness: float = lerpf(0.82, 1.22, fat_reserve)
-	var basis: Basis = (
-		Basis.IDENTITY
-		.rotated(Vector3.UP, p_yaw)
-		.scaled(Vector3(
-			visual_height * visual_fullness,
-			visual_height,
-			visual_height * visual_fullness
-		))
-	)
+	var basis: Basis = Basis.from_scale(_creature_visual_scale(p_phenotype)).rotated(Vector3.UP, p_yaw)
 	return Transform3D(basis, world_position)
 
 

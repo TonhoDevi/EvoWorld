@@ -68,6 +68,7 @@ func run_seed(
 
 	snapshot["seed"] = p_seed
 	snapshot["mutation_enabled"] = p_mutation_enabled
+	snapshot["lineages"] = core.get_lineage_snapshot()
 	snapshot["max_generation"] = max_generation
 	snapshot["food_per_step"] = efficiency
 	snapshot["executed_steps"] = executed_steps

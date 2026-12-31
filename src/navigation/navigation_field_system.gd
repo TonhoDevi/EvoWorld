@@ -196,6 +196,30 @@ func get_world_signature() -> int:
 func get_navigation_signature() -> int:
 	return _compute_navigation_signature()
 
+func query_food_step(from: Vector2i, swimming: float) -> Dictionary:
+	# A reachable zero-distance neighbour always wins, in the same order as the field.
+	if world != null and navigation_grid.is_traversable(from.x, from.y, 0.0):
+		_last_query_world_scan_delta = 0
+		_last_query_neighbor_visits = 0
+		if _is_destination_target(FOOD, from.x, from.y, world.index_at(from.x, from.y)):
+			_register_query()
+			return _result(from, Vector2i.ZERO, NavigationGridScript.BlockedReason.AT_DESTINATION, 0.0, false)
+		for offset: Vector2i in NavigationGridScript.NEIGHBOR_OFFSETS:
+			if not navigation_grid.use_diagonals and offset.x != 0 and offset.y != 0:
+				continue
+			_last_query_neighbor_visits += 1
+			var cell := from + offset
+			if not world.in_bounds(cell.x, cell.y):
+				continue
+			if not _is_destination_target(FOOD, cell.x, cell.y, world.index_at(cell.x, cell.y)):
+				continue
+			var cost: float = navigation_grid.movement_step_cost(from, cell, 0.0)
+			if is_finite(cost):
+				_register_query()
+				_max_query_neighbor_visits = maxi(_max_query_neighbor_visits, _last_query_neighbor_visits)
+				return _result(cell, offset, NavigationGridScript.BlockedReason.NONE, cost, false)
+	return query_next_step(FOOD, from, swimming)
+
 func query_next_step(
 	p_destination_kind: int,
 	p_from: Vector2i,
